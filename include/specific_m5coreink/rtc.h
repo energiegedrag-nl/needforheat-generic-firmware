@@ -17,6 +17,7 @@ void rtc_syncronize_sys_time();
 void rtc_print_time();
 void rtc_set_alarm(time_t);
 time_t rtc_get_alarm();
+bool rtc_woken_by_alarm();
 
 #ifdef __cplusplus
 }

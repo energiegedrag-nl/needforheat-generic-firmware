@@ -1312,12 +1312,21 @@ namespace GenericESP32Firmware
 #endif // CONFIG_TWOMES_PRESENCE
 
 #ifdef M5STACK_COREINK
-        RefreshInfoURL();
+        // On battery the module is off between rounds and the RTC alarm switches it on for the next one. Such a start
+        // changes nothing on the screen (the round's measurement redraws the overview) and costs no extra request.
+        // Any other start (power button, reset, flashing, plugging in) fetches the info page and measures at once, so
+        // the overview is back within a minute instead of at the next interval (up to 10 minutes of "wait"). Right
+        // after pairing the "Koppelen" steps stay until the first measurement, which PostProvisioning sends.
+        const bool scheduledRound = rtc_woken_by_alarm();
+        if (!scheduledRound)
+            RefreshInfoURL();
         s_screen.SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        // Start-up ends on the overview of the measurements (or "first measurement soon"), not on the info QR code:
-        // that is under Info in the menu. Right after pairing the "Koppelen" steps stay until the first measurement.
-        if (!s_pairingShown)
-            RefreshStatus();
+        if (!s_pairingShown && !scheduledRound)
+        {
+            s_screen.DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
+                                    {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
+            Scheduler::RequestRunNow(); // the scheduler's first round then runs every task
+        }
 #endif // M5STACK_COREINK
 
         if (PostProvisioningNeeded())
