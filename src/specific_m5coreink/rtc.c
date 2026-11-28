@@ -8,6 +8,8 @@
 // private global variables
 bm8563_t bm8563;
 
+static bool s_woken_by_alarm = false;
+
 // initialize rtc library
 void rtc_initialize() {
   // initialize bm8563 functions and i2c hal
@@ -15,7 +17,19 @@ void rtc_initialize() {
   bm8563.handle = NULL;
   bm8563.read = i2c_hal_read;
   bm8563.write = i2c_hal_write;
+
+  // Before bm8563_init clears it: the alarm flag tells whether the RTC alarm switched the device on, i.e. this start
+  // is a scheduled measurement round on battery (the device is off between rounds), not the power button or a reset.
+  uint8_t reg = 0;
+  if (bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_READ, &reg) == BM8563_OK)
+    s_woken_by_alarm = (reg & BM8563_AF) != 0;
+
   bm8563_init(&bm8563);
+}
+
+// true when the RTC alarm switched the device on (see rtc_initialize)
+bool rtc_woken_by_alarm() {
+  return s_woken_by_alarm;
 }
 
 // copy system time to rtc
