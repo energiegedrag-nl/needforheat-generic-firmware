@@ -286,12 +286,16 @@ namespace GenericESP32Firmware
             return "Server: " + (badge.empty() ? std::string("productie") : badge);
         }
 
+        /** The "Koppelen" steps were shown during this start-up: they stay until the first measurement replaces them. */
+        bool s_pairingShown = false;
+
         /**
          * Provisioning progress on the e-ink screen; stage -1: app connected (Bluetooth), 0: Wi-Fi being tried,
          * 1: Wi-Fi failed, 2: activating.
          */
         void ShowProvisioningProgress(int stage, const std::string &ssid)
         {
+            s_pairingShown = true;
             using S = Screen::StepState;
             // Same four steps, in the same order and with the same words, as the app's "Koppelen" timeline
             // (Bluetooth, Server, Wifi, Eerste meting); each side words them from its own point of view.
@@ -1123,13 +1127,42 @@ namespace GenericESP32Firmware
             SetBearer(authorizationToken);
             NVS::Erase(NVS_NAMESPACE, "act_fail");
 
-            // Optional: API v2 returned device_type.info_url; API v3 does not. Keep the default then.
+            // The campaign's information page (server: the campaign's info_url + "/info/"); older servers leave it out.
             auto infoURL = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(json, "device_type"), "info_url"));
             if (infoURL != nullptr)
                 SetInfoURL(infoURL);
 
             cJSON_Delete(json);
         }
+
+#ifdef M5STACK_COREINK
+        /**
+         * Fetch the campaign's information page again (POST /device/info) for the "Info" QR code: a device activated
+         * before the server sent it, or whose campaign got another page, gets it this way at start-up. Without an
+         * answer (older server, no connection) the stored address stays. Written only when it changed.
+         */
+        void RefreshInfoURL()
+        {
+            HTTPUtil::buffer_t dataSend = "{}";
+            HTTPUtil::headers_t headersSend;
+            HTTPUtil::buffer_t dataReceive;
+            HTTPUtil::headers_t headersReceive;
+            auto statusCode = PostHTTPSToBackend(ENDPOINT_DEVICE_INFO, dataSend, headersSend, dataReceive, headersReceive, true);
+            if (statusCode != 200)
+            {
+                ESP_LOGI(TAG, "No info URL from the server (status %d); keeping the stored one.", statusCode);
+                return;
+            }
+
+            auto json = cJSON_Parse(dataReceive.c_str());
+            if (json == nullptr)
+                return;
+            auto infoURL = cJSON_GetStringValue(cJSON_GetObjectItem(json, "info_url"));
+            if (infoURL != nullptr && GetInfoURL() != infoURL)
+                SetInfoURL(infoURL);
+            cJSON_Delete(json);
+        }
+#endif // M5STACK_COREINK
 
         /**
          * Activation failed (no bearer). Uploads cannot work without one. Either try again later, with a growing
@@ -1279,9 +1312,12 @@ namespace GenericESP32Firmware
 #endif // CONFIG_TWOMES_PRESENCE
 
 #ifdef M5STACK_COREINK
-        // Show information about what this device does on the screen.
+        RefreshInfoURL();
         s_screen.SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        s_screen.DisplayInfoQR();
+        // Start-up ends on the overview of the measurements (or "first measurement soon"), not on the info QR code:
+        // that is under Info in the menu. Right after pairing the "Koppelen" steps stay until the first measurement.
+        if (!s_pairingShown)
+            RefreshStatus();
 #endif // M5STACK_COREINK
 
         if (PostProvisioningNeeded())
@@ -1531,6 +1567,15 @@ namespace GenericESP32Firmware
 
     void ShowInfoQR()
     {
+        // The campaign's information page as a QR code, for housemates and visitors. Without one, say so: leaving the
+        // screen as it was made "Info" seem to do nothing.
+        auto infoURL = GetInfoURL();
+        if (infoURL.empty())
+        {
+            s_screen.DisplayMessage("Info", {"Geen infopagina ingesteld voor dit onderzoek.", "Vraag de bewoner die meedoet."}, "Druk: terug");
+            return;
+        }
+        s_screen.SetInfoQRDetails(infoURL, QR_PADDING, POST_PROVISIONING_INFO_TEXT);
         s_screen.DisplayInfoQR();
     }
 

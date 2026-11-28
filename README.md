@@ -61,7 +61,7 @@ Currently ready:
 * Presence Detection (with deploy-time onboarding of static Bluetooth MAC addresses to be counted)
 * And on [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk) only
   * Display QR-code on e-ink screen, for provisioning
-  * Display Info?Scan! QR-code that links to device FAQ page on e-ink screen after provisionins
+  * "Info" in the device menu shows an "Info? Scan!" QR code of the campaign's information page (from the server: the campaign's info_url + `/info/`, fetched at activation and at every start-up), for housemates and visitors; without a page the screen says so
   * Run-time onboarding of smartphones to be counted, using menu on e-ink screen
 
 To-do:

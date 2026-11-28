@@ -20,6 +20,8 @@
 constexpr const char *ENDPOINT_VARIABLE_UPLOAD = CONFIG_TWOMES_API_PREFIX "/upload";
 constexpr const char *ENDPOINT_FIXED_INTERVAL_UPLOAD = CONFIG_TWOMES_API_PREFIX "/device/measurements/fixed-interval"; // Deprecated.
 constexpr const char *ENDPOINT_DEVICE_ACTIVATION = CONFIG_TWOMES_API_PREFIX "/device/activate";
+// The campaign's information page for the "Info" QR code (server: POST /device/info with the device token).
+constexpr const char *ENDPOINT_DEVICE_INFO = CONFIG_TWOMES_API_PREFIX "/device/info";
 
 namespace GenericESP32Firmware
 {
