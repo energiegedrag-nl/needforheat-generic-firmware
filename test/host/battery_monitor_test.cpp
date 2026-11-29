@@ -126,8 +126,7 @@ int main()
 				// Single readings in the flat part can be off (3.66 V at 380 min); count only the large errors.
 				if (p[0] != 380 && p[0] != 400)
 				{
-					std::printf("  replay %d min: %.2f V, %.1f h estimated, %.1f h left
-", p[0], p[1] / 100.0, x.hours, left_h);
+					std::printf("  replay %d min: %.2f V, %.1f h estimated, %.1f h left\n", p[0], p[1] / 100.0, x.hours, left_h);
 					ok = false;
 				}
 			}
