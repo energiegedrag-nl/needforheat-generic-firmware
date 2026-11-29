@@ -52,7 +52,7 @@ Ths firmware currently only supports ESP32 devices. In particular, we tested on:
 
 ## Features
 
-The current line is v3.4 (branch `release/v3`, release candidates `v3.4.0-rc.*`), used by the living room module and the P1 reader.
+The current line is v3.4 (branch `release/v3`, latest release v3.4.0), used by the living room module and the P1 reader.
 
 **Ready and field tested:**
 
