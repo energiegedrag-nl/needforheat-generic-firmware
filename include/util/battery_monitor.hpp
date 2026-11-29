@@ -3,7 +3,7 @@
 //
 // A step between a plain voltage threshold and a coulomb counter:
 //  1. the resting voltage (measured at boot, before Wi-Fi) gives the state of charge from a LiPo OCV table;
-//  2. the energy model of the scheduler (rounds per hour x energy per round) gives the expected use per hour;
+//  2. a measured use per hour of the device type (Model::perHour_J) gives the expected use;
 //  3. while on battery, the measured drop in charge over hours corrects that model (a factor kept in NVS);
 //  4. remaining hours = usable energy left / (expected use per hour x factor), with warning levels and hysteresis.
 // Header-only and without ESP-IDF, so the host tests can run it (test/host/battery_monitor_test.cpp).
@@ -23,9 +23,16 @@ namespace BatteryMonitor
 	{
 		double capacity_J = 390.0 * 3.7 * 3.6; // 390 mAh at 3.7 V nominal = 5195 J
 		double usable = 0.85;					// part of the capacity that the device can use (ageing, cut-off, cold)
-		double perHour_J = 18.0;				// expected use per hour: rounds per hour x energy per round
-		double emptySoc = 0.03;					// below this the cell is treated as empty (the CoreInk browns out)
+		// Expected use per hour. Measured: a living room module (uploads every 10 min, Wi-Fi at home) ran 9 h from full to
+		// empty, so about 4400 J / 9 h = 490 J/h. The CoreInk does not switch off between rounds as the scheduler's model
+		// assumes (that model gave 18 J/h); see TODO.md (battery). The factor learned on battery corrects this per device.
+		double perHour_J = 490.0;
+		double emptySoc = 0.02;	   // below this the cell is treated as empty (3.46 V: about 10 minutes left)
+		double criticalSoc = 0.10; // the knee of the curve (3.62 V, under an hour left): at least Critical, whatever the hours say
 	};
+
+	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default (switching off between rounds)
+	constexpr double MAX_FACTOR = 4.0;
 
 	/** Warning level, from good to bad. */
 	enum class Level : int
@@ -60,13 +67,20 @@ namespace BatteryMonitor
 		int bars = -1; // 0..4 for the icon; -1: no icon
 	};
 
-	/** Resting voltage of a 1S LiPo against state of charge (typical curve; the middle part is flat, the end steep). */
+	/**
+	 * Voltage against the part of the running time left, measured on a living room module (CoreInk, 390 mAh) running
+	 * from full (4.16 V) to empty at a steady use (one full discharge, 10-minute rounds, smoothed). Because the use was
+	 * steady, the state of charge here is the part of the running time that is left. The middle part is flat (3.69 to
+	 * 3.75 V covers 25 to 45 %), so there one ADC step of 0.01 V moves the estimate by several percent; the end is steep
+	 * (3.62 V: about 50 minutes left, 3.46 V: about 10 minutes).
+	 */
 	inline double SocFromVoltage(double v)
 	{
 		static const double table[][2] = {
-			{3.27, 0.00}, {3.61, 0.05}, {3.69, 0.10}, {3.71, 0.15}, {3.73, 0.20}, {3.75, 0.25}, {3.77, 0.30},
-			{3.79, 0.35}, {3.80, 0.40}, {3.82, 0.45}, {3.84, 0.50}, {3.85, 0.55}, {3.87, 0.60}, {3.91, 0.65},
-			{3.95, 0.70}, {3.98, 0.75}, {4.02, 0.80}, {4.08, 0.85}, {4.11, 0.90}, {4.15, 0.95}, {4.20, 1.00}};
+			{3.30, 0.00}, {3.46, 0.02}, {3.58, 0.05}, {3.62, 0.10}, {3.66, 0.15}, {3.68, 0.20}, {3.69, 0.25},
+			{3.70, 0.30}, {3.71, 0.35}, {3.73, 0.40}, {3.75, 0.45}, {3.77, 0.50}, {3.79, 0.55}, {3.82, 0.60},
+			{3.85, 0.65}, {3.89, 0.70}, {3.92, 0.75}, {3.95, 0.80}, {4.01, 0.85}, {4.05, 0.90}, {4.10, 0.95},
+			{4.16, 1.00}};
 		constexpr int n = sizeof(table) / sizeof(table[0]);
 		if (v <= table[0][0])
 			return 0.0;
@@ -83,12 +97,17 @@ namespace BatteryMonitor
 		return 1.0;
 	}
 
-	/** On USB power: the charger keeps the cell near 4.2 V, or the resting voltage rises between two readings. */
+	/**
+	 * On USB power: the charger keeps the cell near 4.2 V, or the resting voltage rises between two readings. A full cell
+	 * on the charger reads 4.14 to 4.16 V for hours (measured), so once on USB it stays so above 4.12 V; on battery a full
+	 * cell drops below that within about half an hour.
+	 */
 	inline bool OnUsb(double voltage, const State &previous)
 	{
 		constexpr double USB_V = 4.15;
+		constexpr double HOLD_V = 4.12;
 		constexpr double RISE_V = 0.05; // a cell on battery never rises this much between rounds
-		if (voltage >= USB_V)
+		if (voltage >= USB_V || (previous.level == Level::Usb && voltage >= HOLD_V))
 			return true;
 		return previous.lastVoltage > 0 && voltage - previous.lastVoltage >= RISE_V;
 	}
@@ -97,7 +116,7 @@ namespace BatteryMonitor
 	inline double HoursLeft(double soc, const Model &model, double factor)
 	{
 		double energy = std::max(0.0, soc - model.emptySoc) * model.capacity_J * model.usable;
-		double perHour = model.perHour_J * std::max(0.25, factor);
+		double perHour = model.perHour_J * std::max(MIN_FACTOR, factor);
 		return perHour > 0 ? energy / perHour : -1;
 	}
 
@@ -117,6 +136,8 @@ namespace BatteryMonitor
 			return Level::Ok;
 		};
 		Level level = raw(hours);
+		if (soc <= model.criticalSoc && static_cast<int>(level) < static_cast<int>(Level::Critical))
+			level = Level::Critical; // past the knee the voltage drops fast, however long the model says it lasts
 		bool previousWasWarning = previous == Level::Day || previous == Level::Today || previous == Level::Critical ||
 								  previous == Level::Empty;
 		if (previousWasWarning && static_cast<int>(level) < static_cast<int>(previous))
@@ -170,7 +191,7 @@ namespace BatteryMonitor
 		{
 			constexpr int64_t LEARN_MIN_S = 2 * 3600;  // at least 2 hours between two points
 			constexpr int64_t LEARN_MAX_S = 48 * 3600; // older points say little (charging in between, a long gap)
-			constexpr double LEARN_MIN_DROP = 0.03;	   // and at least 3% less charge (the table is coarse)
+			constexpr double LEARN_MIN_DROP = 0.08;	   // and at least 8% less charge (the middle of the curve is flat)
 			if (state.sampleSoc < 0 || now < state.sampleTime || now - state.sampleTime > LEARN_MAX_S ||
 				r.soc > state.sampleSoc + 0.02)
 			{
@@ -183,7 +204,9 @@ namespace BatteryMonitor
 				double hours = (now - state.sampleTime) / 3600.0;
 				double used = (state.sampleSoc - r.soc) * model.capacity_J * model.usable / hours;
 				double ratio = used / model.perHour_J;
-				state.factor = std::min(4.0, std::max(0.5, 0.7 * state.factor + 0.3 * ratio));
+				// Far off (the model was wrong for this device): move most of the way at once, else smooth.
+				double weight = (ratio > 2 * state.factor || ratio < state.factor / 2) ? 0.8 : 0.3;
+				state.factor = std::min(MAX_FACTOR, std::max(MIN_FACTOR, (1 - weight) * state.factor + weight * ratio));
 				state.sampleTime = now;
 				state.sampleSoc = r.soc;
 				dirty = true;
@@ -248,7 +271,7 @@ namespace BatteryMonitor
 		if (std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d%n", &v, &t, &soc, &factor, &level, &used) != 5 ||
 			used != static_cast<int>(text.size()))
 			return false;
-		if (v < 0 || v > 5 || factor < 0.25 || factor > 8 || soc > 1 || level < 0 || level > static_cast<int>(Level::Empty))
+		if (v < 0 || v > 5 || factor < MIN_FACTOR || factor > MAX_FACTOR || soc > 1 || level < 0 || level > static_cast<int>(Level::Empty))
 			return false;
 		s.lastVoltage = v;
 		s.sampleTime = t;

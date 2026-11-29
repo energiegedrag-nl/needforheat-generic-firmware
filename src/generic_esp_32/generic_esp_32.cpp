@@ -1571,6 +1571,7 @@ namespace GenericESP32Firmware
         lines.push_back(battery.usb ? "Voeding: ja" : "Voeding: nee");
         if (!battery.usb && battery.hours >= 0)
             lines.push_back("Nog: " + BatteryMonitor::HoursText(battery.hours));
+        lines.push_back(M5CoreInkSpecific::GetBatteryBeep() ? "Piep bij bijna leeg: aan" : "Piep bij bijna leeg: uit");
         return lines;
     }
 
@@ -1621,6 +1622,10 @@ namespace GenericESP32Firmware
                 status.battery = battery.usb ? 5 : battery.bars;
             if (battery.level == BatteryMonitor::Level::Critical)
             {
+                // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep
+                // in a living room at night does more harm than an empty battery.
+                if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
+                    Buzzer::Buzz(150, 3);
                 s_screen.DisplayMessage("Batterij bijna leeg",
                                         {"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
                                         "lading " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");

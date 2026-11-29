@@ -22,9 +22,19 @@ namespace M5CoreInkSpecific
     bool GetBatteryReading(BatteryMonitor::Reading &reading);
 
     /**
-     * Expected energy use per hour on battery (J/h), for the estimate of the hours left. Default 18 J/h: six rounds
-     * per hour of about 3 J (boot and setup 1.25 J from the scheduler's model, plus measuring and uploading).
-     * The firmware corrects it while running on battery (BatteryMonitor::Update).
+     * Expected energy use per hour on battery (J/h), for the estimate of the hours left. Default 490 J/h, measured on a
+     * living room module (BatteryMonitor::Model). The firmware corrects it while running on battery
+     * (BatteryMonitor::Update), so set it only for a device type that clearly uses less or more.
      */
     void SetBatteryUsePerHour(double joulesPerHour);
+
+    /** Beep when the battery becomes nearly empty (level Critical)? Off by default; kept in NVS, set in the device menu. */
+    bool GetBatteryBeep();
+    void SetBatteryBeep(bool on);
+
+    /**
+     * True once after the battery became nearly empty (level Critical), when the beep is on. The caller beeps, and
+     * decides whether it is a good moment (not at night).
+     */
+    bool TakeBatteryBeep();
 } // namespace M5CoreInkSpecific

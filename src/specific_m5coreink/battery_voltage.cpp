@@ -23,7 +23,10 @@ namespace M5CoreInkSpecific
     {
         constexpr const char *TAG = "Battery";
         constexpr const char *NVS_NAMESPACE = "twomes_storage";
-        constexpr const char *NVS_KEY = "battery"; // BatteryMonitor::Serialize; written rarely (see Update)
+        // BatteryMonitor::Serialize; written rarely (see Update). "battery2": the state of the first model (18 J/h, an
+        // older voltage table) is not carried over, its learned factor would be wrong.
+        constexpr const char *NVS_KEY = "battery2";
+        constexpr const char *NVS_KEY_BEEP = "battery_beep"; // "1": beep when nearly empty
         constexpr int64_t BOOT_READING_VALID_US = 120 * 1000000LL;
 
         static bool s_initialized = false;
@@ -36,6 +39,7 @@ namespace M5CoreInkSpecific
         BatteryMonitor::Reading s_reading;
         bool s_haveReading = false;
         int64_t s_bootReadingUs = -1; // esp_timer time of the reading at boot; -1: none
+        bool s_beepPending = false;   // became Critical; TakeBatteryBeep clears it
 
         auto secureUploadQueue = SecureUpload::Queue::GetInstance();
 
@@ -81,6 +85,7 @@ namespace M5CoreInkSpecific
                 s_stateLoaded = true;
             }
 
+            const BatteryMonitor::Level before = s_state.level;
             time_t now = time(nullptr);
             bool dirty = false;
             if (now < 1704067200) // before 2024: the clock is not set yet, so do not learn (or store) anything
@@ -92,6 +97,9 @@ namespace M5CoreInkSpecific
             else
                 s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty);
             s_haveReading = true;
+            if (s_reading.level == BatteryMonitor::Level::Critical && before != BatteryMonitor::Level::Critical &&
+                before != BatteryMonitor::Level::Empty)
+                s_beepPending = true;
 
             if (dirty)
             {
@@ -126,6 +134,30 @@ namespace M5CoreInkSpecific
         std::lock_guard<std::mutex> lock(s_mutex);
         if (joulesPerHour > 0)
             s_model.perHour_J = joulesPerHour;
+    }
+
+    bool GetBatteryBeep()
+    {
+        std::string text;
+        return NVS::Get(NVS_NAMESPACE, NVS_KEY_BEEP, text) == ESP_OK && text == "1";
+    }
+
+    void SetBatteryBeep(bool on)
+    {
+        auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_BEEP, std::string(on ? "1" : "0"));
+        if (err != ESP_OK)
+            ESP_LOGW(TAG, "Could not store the beep setting: %s", esp_err_to_name(err));
+    }
+
+    bool TakeBatteryBeep()
+    {
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            if (!s_beepPending)
+                return false;
+            s_beepPending = false;
+        }
+        return GetBatteryBeep();
     }
 
     void BatteryVoltageTask(void *taskInfo)
