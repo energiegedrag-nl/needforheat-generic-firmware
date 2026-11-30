@@ -22,8 +22,8 @@ namespace M5CoreInkSpecific
     bool GetBatteryReading(BatteryMonitor::Reading &reading);
 
     /**
-     * Expected energy use per hour on battery (J/h), for the estimate of the hours left. Default 490 J/h, measured on a
-     * living room module (BatteryMonitor::Model). The firmware corrects it while running on battery
+     * Expected energy use per hour on battery (J/h), for the estimate of the hours left. Default 34 J/h, from the
+     * Brains4Buildings test of a living room module that switches off between rounds (BatteryMonitor::Model). The firmware corrects it while running on battery
      * (BatteryMonitor::Update), so set it only for a device type that clearly uses less or more.
      */
     void SetBatteryUsePerHour(double joulesPerHour);

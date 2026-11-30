@@ -1,4 +1,5 @@
 #include <specific_m5coreink/battery_voltage.hpp>
+#include <specific_m5coreink/rtc.h>
 
 #include <ctime>
 #include <mutex>
@@ -23,9 +24,10 @@ namespace M5CoreInkSpecific
     {
         constexpr const char *TAG = "Battery";
         constexpr const char *NVS_NAMESPACE = "twomes_storage";
-        // BatteryMonitor::Serialize; written rarely (see Update). "battery2": the state of the first model (18 J/h, an
-        // older voltage table) is not carried over, its learned factor would be wrong.
-        constexpr const char *NVS_KEY = "battery2";
+        // BatteryMonitor::Serialize; written rarely (see Update). "battery3": the states of earlier models ("battery":
+        // 18 J/h; "battery2": 490 J/h and the table of a device that did not switch off) are not carried over, their
+        // learning points and factors would be wrong for the Brains4Buildings model.
+        constexpr const char *NVS_KEY = "battery3";
         constexpr const char *NVS_KEY_BEEP = "battery_beep"; // "1": beep when nearly empty
         constexpr int64_t BOOT_READING_VALID_US = 120 * 1000000LL;
 
@@ -40,6 +42,7 @@ namespace M5CoreInkSpecific
         bool s_haveReading = false;
         int64_t s_bootReadingUs = -1; // esp_timer time of the reading at boot; -1: none
         bool s_beepPending = false;   // became Critical; TakeBatteryBeep clears it
+        bool s_knownOnBattery = false; // this boot: the RTC alarm switched the device on (so it was off, on battery)
 
         auto secureUploadQueue = SecureUpload::Queue::GetInstance();
 
@@ -91,11 +94,11 @@ namespace M5CoreInkSpecific
             if (now < 1704067200) // before 2024: the clock is not set yet, so do not learn (or store) anything
             {
                 BatteryMonitor::State copy = s_state;
-                s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty);
+                s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty, s_knownOnBattery);
                 dirty = false;
             }
             else
-                s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty);
+                s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty, s_knownOnBattery);
             s_haveReading = true;
             if (s_reading.level == BatteryMonitor::Level::Critical && before != BatteryMonitor::Level::Critical &&
                 before != BatteryMonitor::Level::Empty)
@@ -116,6 +119,7 @@ namespace M5CoreInkSpecific
     {
         float voltage = ReadVoltage();
         std::lock_guard<std::mutex> lock(s_mutex);
+        s_knownOnBattery = rtc_woken_by_alarm(); // rtc_initialize() runs before this
         UpdateLocked(voltage);
         s_bootReadingUs = esp_timer_get_time();
     }

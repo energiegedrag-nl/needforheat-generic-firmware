@@ -23,16 +23,18 @@ namespace BatteryMonitor
 	{
 		double capacity_J = 390.0 * 3.7 * 3.6; // 390 mAh at 3.7 V nominal = 5195 J
 		double usable = 0.85;					// part of the capacity that the device can use (ageing, cut-off, cold)
-		// Expected use per hour. Measured: a living room module (uploads every 10 min, Wi-Fi at home) ran 9 h from full to
-		// empty, so about 4400 J / 9 h = 490 J/h. The CoreInk does not switch off between rounds as the scheduler's model
-		// assumes (that model gave 18 J/h); see TODO.md (battery). The factor learned on battery corrects this per device.
-		double perHour_J = 490.0;
-		double emptySoc = 0.02;	   // below this the cell is treated as empty (3.46 V: about 10 minutes left)
-		double criticalSoc = 0.10; // the knee of the curve (3.62 V, under an hour left): at least Critical, whatever the hours say
+		// Expected use per hour of a CoreInk that switches off between rounds. Measured in the Brains4Buildings test
+		// (29-8 to 3-9-2022: SCD41, 2 Bluetooth name requests, Wi-Fi upload and screen update every 10 minutes): about
+		// 128 h from full to empty, so about 4400 J / 128 h = 34 J/h. A CoreInk that does not switch off (the CH9102
+		// batches before the GPIO1 fix in powerpin_reset) used about 490 J/h; the factor learned on battery corrects
+		// such differences per device (up to MAX_FACTOR).
+		double perHour_J = 34.0;
+		double emptySoc = 0.005;	// below this the cell is treated as empty (3.40 V: about 40 minutes left)
+		double criticalSoc = 0.025; // past the knee (3.60 V, about 3 hours left): at least Critical, whatever the hours say
 	};
 
-	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default (switching off between rounds)
-	constexpr double MAX_FACTOR = 4.0;
+	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default
+	constexpr double MAX_FACTOR = 20.0; // or 20 times more (one that does not switch off between rounds: about 14 times)
 
 	/** Warning level, from good to bad. */
 	enum class Level : int
@@ -68,19 +70,21 @@ namespace BatteryMonitor
 	};
 
 	/**
-	 * Voltage against the part of the running time left, measured on a living room module (CoreInk, 390 mAh) running
-	 * from full (4.16 V) to empty at a steady use (one full discharge, 10-minute rounds, smoothed). Because the use was
-	 * steady, the state of charge here is the part of the running time that is left. The middle part is flat (3.69 to
-	 * 3.75 V covers 25 to 45 %), so there one ADC step of 0.01 V moves the estimate by several percent; the end is steep
-	 * (3.62 V: about 50 minutes left, 3.46 V: about 10 minutes).
+	 * Voltage against the part of the running time left, from the Brains4Buildings battery test of a CoreInk that
+	 * switches off between rounds (390 mAh FLY 502728, 10-minute rounds with SCD41, Bluetooth, Wi-Fi upload and screen;
+	 * 29-8 to 3-9-2022, about 128 h; digitized from figure 5.6 of B4B report D2.1-2.31, smoothed). Because the use was
+	 * steady, the state of charge here is the part of the running time that is left. The middle is flat (3.78 to
+	 * 3.80 V covers 24 to 37 %), so there one ADC step of 0.01 V moves the estimate by several percent. The knee is at
+	 * about 3.70 V (10 h left); after 3.60 V about 3 h are left, after 3.40 V about 40 minutes. A device that stays on
+	 * (about 14 times the current) reads lower under load: its knee was at 3.62 V.
 	 */
 	inline double SocFromVoltage(double v)
 	{
 		static const double table[][2] = {
-			{3.30, 0.00}, {3.46, 0.02}, {3.58, 0.05}, {3.62, 0.10}, {3.66, 0.15}, {3.68, 0.20}, {3.69, 0.25},
-			{3.70, 0.30}, {3.71, 0.35}, {3.73, 0.40}, {3.75, 0.45}, {3.77, 0.50}, {3.79, 0.55}, {3.82, 0.60},
-			{3.85, 0.65}, {3.89, 0.70}, {3.92, 0.75}, {3.95, 0.80}, {4.01, 0.85}, {4.05, 0.90}, {4.10, 0.95},
-			{4.16, 1.00}};
+			{3.30, 0.000}, {3.40, 0.005}, {3.50, 0.012}, {3.60, 0.025}, {3.65, 0.033}, {3.70, 0.076}, {3.72, 0.116},
+			{3.74, 0.153}, {3.76, 0.193}, {3.78, 0.239}, {3.80, 0.365}, {3.82, 0.432}, {3.84, 0.469}, {3.86, 0.489},
+			{3.88, 0.524}, {3.90, 0.552}, {3.92, 0.628}, {3.95, 0.675}, {3.98, 0.705}, {4.01, 0.783}, {4.05, 0.808},
+			{4.10, 0.876}, {4.15, 0.916}, {4.20, 0.965}, {4.24, 1.000}};
 		constexpr int n = sizeof(table) / sizeof(table[0]);
 		if (v <= table[0][0])
 			return 0.0;
@@ -169,14 +173,18 @@ namespace BatteryMonitor
 	/**
 	 * Update the state with a resting voltage at time now (UTC s). Returns the reading; sets dirty when the state
 	 * should be written to NVS (kept rare to spare the flash: level changes, learning steps, a charged battery).
+	 * knownOnBattery: the device knows it runs on battery (the RTC alarm switched it on, so it was off: USB would have
+	 * kept it on). A full cell that switches off between rounds reads above the USB threshold for hours (up to 4.25 V
+	 * in the Brains4Buildings test), so the voltage alone cannot tell.
 	 */
-	inline Reading Update(State &state, double voltage, int64_t now, const Model &model, bool &dirty)
+	inline Reading Update(State &state, double voltage, int64_t now, const Model &model, bool &dirty,
+						  bool knownOnBattery = false)
 	{
 		dirty = false;
 		Reading r;
 		r.voltage = voltage;
 		r.soc = SocFromVoltage(voltage);
-		r.usb = OnUsb(voltage, state);
+		r.usb = !knownOnBattery && OnUsb(voltage, state);
 		r.bars = BarsFor(r.soc);
 
 		if (r.usb)
