@@ -67,6 +67,19 @@ namespace GenericTasks
 			Measurements::Measurement::AddFormatter("power_off_failures", "%d");
 			Measurements::Measurement powerOff("power_off_failures", static_cast<int>(failures));
 			secureUploadQueue.AddMeasurement(powerOff);
+
+			// What held the power on at the last failure (TODO battery): RTC status register 2, whether the RTC INT
+			// output was active, and how far ahead the alarm was set (should be about the wait, e.g. ~590 s).
+			auto diagnostics = M5StackCoreInk::LastPowerOffDiagnostics();
+			Measurements::Measurement::AddFormatter("rtc_status2", "%d");
+			Measurements::Measurement::AddFormatter("rtc_int", "%d");
+			Measurements::Measurement::AddFormatter("rtc_alarm_in__s", "%d");
+			Measurements::Measurement status2("rtc_status2", static_cast<int>(diagnostics.rtcStatus2));
+			Measurements::Measurement rtcInt("rtc_int", diagnostics.rtcIntActive ? 1 : 0);
+			Measurements::Measurement alarmIn("rtc_alarm_in__s", static_cast<int>(diagnostics.alarmIn_s));
+			secureUploadQueue.AddMeasurement(status2);
+			secureUploadQueue.AddMeasurement(rtcInt);
+			secureUploadQueue.AddMeasurement(alarmIn);
 		}
 #endif
 	}

@@ -1574,7 +1574,15 @@ namespace GenericESP32Firmware
             lines.push_back("Nog: " + BatteryMonitor::HoursText(battery.hours));
         lines.push_back(M5CoreInkSpecific::GetBatteryBeep() ? "Piep bij bijna leeg: aan" : "Piep bij bijna leeg: uit");
         if (M5StackCoreInk::PowerOffFailures() > 0)
+        {
             lines.push_back("Uitzetten mislukt: " + std::to_string(M5StackCoreInk::PowerOffFailures()) + "x");
+            auto diagnostics = M5StackCoreInk::LastPowerOffDiagnostics();
+            std::snprintf(text, sizeof(text), "RTC 0x%02X INT %s%s", diagnostics.rtcStatus2,
+                          diagnostics.rtcIntActive ? "aan" : "uit", diagnostics.buttonPressed ? " knop" : "");
+            lines.push_back(text);
+            std::snprintf(text, sizeof(text), "Alarm over: %li s", static_cast<long>(diagnostics.alarmIn_s));
+            lines.push_back(text);
+        }
         return lines;
     }
 

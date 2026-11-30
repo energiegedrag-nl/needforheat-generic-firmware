@@ -7,6 +7,7 @@
 #include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_wifi.h>
+#include <driver/gpio.h>
 #include <driver/uart.h>
 
 #include <freertos/FreeRTOS.h>
@@ -40,6 +41,25 @@ constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 namespace
 {
     uint32_t s_powerOffFailures = 0;
+    M5StackCoreInk::PowerOffDiagnostics s_lastDiagnostics;
+
+    // GPIO19 reads the RTC INT line (external pull-up R37, diode D12 to INT): low while INT is active.
+    bool RtcIntActive()
+    {
+        static bool configured = false;
+        if (!configured)
+        {
+            gpio_config_t config = {};
+            config.pin_bit_mask = 1ULL << GPIO_NUM_19;
+            config.mode = GPIO_MODE_INPUT;
+            config.pull_up_en = GPIO_PULLUP_DISABLE;
+            config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+            config.intr_type = GPIO_INTR_DISABLE;
+            gpio_config(&config);
+            configured = true;
+        }
+        return gpio_get_level(GPIO_NUM_19) == 0;
+    }
 }
 
 namespace M5StackCoreInk
@@ -47,6 +67,11 @@ namespace M5StackCoreInk
     uint32_t PowerOffFailures()
     {
         return s_powerOffFailures;
+    }
+
+    PowerOffDiagnostics LastPowerOffDiagnostics()
+    {
+        return s_lastDiagnostics;
     }
 
     void WaitUntilNextTaskTime(time_t nextTaskTime_s)
@@ -121,9 +146,16 @@ namespace M5StackCoreInk
             if (M5CoreInkSpecific::GetBatteryReading(battery) && !battery.usb)
             {
                 s_powerOffFailures++;
-                uint8_t status2 = rtc_control_status2();
-                ESP_LOGW(TAG, "Still on after switching off on battery (%u times; RTC status2 0x%02x).",
-                         static_cast<unsigned>(s_powerOffFailures), status2);
+                s_lastDiagnostics.rtcStatus2 = rtc_control_status2();
+                s_lastDiagnostics.rtcIntActive = RtcIntActive();
+                s_lastDiagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
+                s_lastDiagnostics.alarmIn_s = rtc_alarm_in_seconds();
+                ESP_LOGW(TAG, "Still on after switching off on battery (%u times; RTC status2 0x%02x, INT %s, "
+                              "button %s, alarm in %li s, wait %li s).",
+                         static_cast<unsigned>(s_powerOffFailures), s_lastDiagnostics.rtcStatus2,
+                         s_lastDiagnostics.rtcIntActive ? "active" : "inactive",
+                         s_lastDiagnostics.buttonPressed ? "pressed" : "released",
+                         static_cast<long>(s_lastDiagnostics.alarmIn_s), static_cast<long>(inactiveTime_s));
             }
             else
                 ESP_LOGD(TAG, "Unable to shutdown because USB power is connected. Delaying instead.");

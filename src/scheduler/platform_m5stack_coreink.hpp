@@ -17,4 +17,18 @@ namespace M5StackCoreInk
      * (since the last start). Should stay 0: a device that does not switch off uses about 25 times more (TODO battery).
      */
     uint32_t PowerOffFailures();
+
+    /**
+     * What held the power on at the last failed power-off (diagnostics, valid when PowerOffFailures() > 0).
+     * The CoreInk power switch stays on while GPIO12 is high, USB is connected, the power button is pressed or the
+     * BM8563 INT output is low (alarm or timer flag with its interrupt enabled).
+     */
+    struct PowerOffDiagnostics
+    {
+        uint8_t rtcStatus2 = 0;      // BM8563 control/status register 2 (AF 0x08, TF 0x04, AIE 0x02, TIE 0x01)
+        bool rtcIntActive = false;   // INT low, read on GPIO19 (pulled up, diode to INT)
+        bool buttonPressed = false;  // power button low on GPIO27
+        int32_t alarmIn_s = -1;      // seconds from RTC time to the alarm's hour:minute; see rtc_alarm_in_seconds()
+    };
+    PowerOffDiagnostics LastPowerOffDiagnostics();
 } // namespace M5StackCoreInk
