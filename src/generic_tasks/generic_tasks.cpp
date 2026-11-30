@@ -7,6 +7,7 @@
 
 #ifdef M5STACK_COREINK
 #include <specific_m5coreink/battery_voltage.hpp>
+#include "../scheduler/platform_m5stack_coreink.hpp"
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
@@ -56,6 +57,18 @@ namespace GenericTasks
 
 		Measurements::Measurement measurement("heartbeat", heartbeatCounter);
 		secureUploadQueue.AddMeasurement(measurement);
+
+#ifdef M5STACK_COREINK
+		// Diagnostics: on battery the device should switch off between rounds (then the heartbeat restarts at 1 every
+		// round). Only sent when it failed, so a healthy device uploads nothing extra.
+		uint32_t failures = M5StackCoreInk::PowerOffFailures();
+		if (failures > 0)
+		{
+			Measurements::Measurement::AddFormatter("power_off_failures", "%d");
+			Measurements::Measurement powerOff("power_off_failures", static_cast<int>(failures));
+			secureUploadQueue.AddMeasurement(powerOff);
+		}
+#endif
 	}
 
 	void TimeSyncTask(void *taskInfo)

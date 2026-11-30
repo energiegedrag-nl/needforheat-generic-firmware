@@ -13,6 +13,7 @@
 #include <freertos/task.h>
 
 #include <util/delay.hpp>
+#include <specific_m5coreink/battery_voltage.hpp>
 #include <specific_m5coreink/powerpin.h>
 #include <specific_m5coreink/rtc.h>
 #include <util/screen.hpp>
@@ -36,8 +37,18 @@ constexpr double LIGHT_SLEEP_THRESHOLD_s = 10;
 
 constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 
+namespace
+{
+    uint32_t s_powerOffFailures = 0;
+}
+
 namespace M5StackCoreInk
 {
+    uint32_t PowerOffFailures()
+    {
+        return s_powerOffFailures;
+    }
+
     void WaitUntilNextTaskTime(time_t nextTaskTime_s)
     {
         // Calculate remaining time until nextTaskTime_s.
@@ -104,7 +115,18 @@ namespace M5StackCoreInk
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
 
-            ESP_LOGD(TAG, "Unable to shutdown because USB power is connected. Delaying instead.");
+            // Still running. That is expected on USB power; on battery the power should be gone by now.
+            vTaskDelay(Delay::MilliSeconds(500));
+            BatteryMonitor::Reading battery;
+            if (M5CoreInkSpecific::GetBatteryReading(battery) && !battery.usb)
+            {
+                s_powerOffFailures++;
+                uint8_t status2 = rtc_control_status2();
+                ESP_LOGW(TAG, "Still on after switching off on battery (%u times; RTC status2 0x%02x).",
+                         static_cast<unsigned>(s_powerOffFailures), status2);
+            }
+            else
+                ESP_LOGD(TAG, "Unable to shutdown because USB power is connected. Delaying instead.");
 
             // Delay until the next task time in case the device did not power off (on USB); "Nu meten" in the device
             // menu ends the wait early.

@@ -32,6 +32,12 @@ bool rtc_woken_by_alarm() {
   return s_woken_by_alarm;
 }
 
+uint8_t rtc_control_status2() {
+  uint8_t reg = 0;
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_READ, &reg);
+  return reg;
+}
+
 // copy system time to rtc
 void rtc_syncronize_rtc_time() {
  time_t current_time;
