@@ -1333,6 +1333,20 @@ namespace GenericESP32Firmware
         if (PostProvisioningNeeded())
             PostProvisioning();
 
+        // booted_fw after every version change. Provisioning and the OTA check send it in their own cases (and store
+        // it as reported_fw); a USB flash without new provisioning did not, so the server kept the old version while the
+        // screen showed the running one. Devices without the key report once.
+        {
+            std::string reported;
+            std::string running = esp_ota_get_app_description()->version;
+            if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != running)
+            {
+                ESP_LOGI(TAG, "Reporting booted_fw %s (last reported: %s).", running.c_str(),
+                         reported.empty() ? "none" : reported.c_str());
+                OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", running);
+            }
+        }
+
         ESP_LOGI(TAG, "Finished initialization.");
     }
 

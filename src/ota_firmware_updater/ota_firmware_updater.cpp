@@ -273,5 +273,10 @@ namespace OTAFirmwareUpdater
 
         Measurements::Measurement measurement(propertyName, version.c_str(), time(nullptr));
         secureUploadQueue.AddMeasurement(measurement);
+
+        // Remember what the server was told, so a version change without provisioning or OTA (a USB flash) is reported
+        // at the next start (GenericESP32Firmware::Initialize).
+        if (propertyName == "booted_fw")
+            NVS::Set("twomes_storage", "reported_fw", version);
     }
 } // namespace OTAFirmwareUpdater
