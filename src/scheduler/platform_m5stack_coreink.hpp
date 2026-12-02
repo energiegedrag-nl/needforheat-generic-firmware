@@ -13,8 +13,11 @@ namespace M5StackCoreInk
     void WaitUntilNextTaskTime(time_t nextTaskTime_s);
 
     /**
-     * How often the device tried to switch itself off between rounds while on battery and was still running afterwards
-     * (since the last start). Should stay 0: a device that does not switch off uses about 25 times more (TODO battery).
+     * How often the device tried to switch itself off between rounds and was still running afterwards while the RTC INT
+     * output or the power button held the power on (since the last start). Should stay 0: a device that does not switch
+     * off uses about 14 times more. Still running with neither of these counts as USB power
+     * (M5CoreInkSpecific::SetExternalPower), so a CoreInk that does not switch off for another reason (such as the
+     * CH9102 batches before the GPIO1 fix) shows up as USB, not here.
      */
     uint32_t PowerOffFailures();
 

@@ -8,7 +8,8 @@ namespace M5CoreInkSpecific
      * Battery voltage task.
      *
      * Measures the battery voltage and adds it to the secure upload queue (battery_voltage__V), together with the
-     * estimated state of charge (battery_soc__0) and, on battery, the estimated hours left (battery_runtime__h).
+     * estimated state of charge (battery_soc__0) and, on battery, the estimated hours left (battery_remaining__h).
+     * With a BatteryBASE also its cell voltage, charge current and number of charges started (bbase_*).
      */
     void BatteryVoltageTask(void *taskInfo);
 
@@ -17,6 +18,16 @@ namespace M5CoreInkSpecific
      * On battery the CoreInk switches off between rounds, so this runs every round with the radio still off.
      */
     void BatteryAtBoot();
+
+    /**
+     * The device tried to switch itself off and is still running, with nothing else holding the power on (RTC INT
+     * inactive, button released): USB feeds it, also when the voltage stays below the USB threshold. From now until
+     * the next start: no hours left, no learning, and a BatteryBASE does not charge while awake.
+     */
+    void SetExternalPower();
+
+    /** True after SetExternalPower (until the next start). */
+    bool ExternalPower();
 
     /** The latest battery reading (see BatteryMonitor::Reading); false before the first measurement. */
     bool GetBatteryReading(BatteryMonitor::Reading &reading);

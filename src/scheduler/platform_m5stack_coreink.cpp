@@ -140,25 +140,33 @@ namespace M5StackCoreInk
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
 
-            // Still running. That is expected on USB power; on battery the power should be gone by now.
+            // Still running. Since the GPIO1 fix (v3.5.0-rc.3) a CoreInk on battery does switch off, so what holds the
+            // power on is USB (USB_5V -> D19 -> Q5), unless the RTC INT output or the power button does. USB is not
+            // always visible in the voltage (a laptop on 1-12-2026: 3.98 to 4.11 V, below the 4.15 V threshold), so
+            // only RTC INT or the button count as a failed power-off; anything else is external power.
             vTaskDelay(Delay::MilliSeconds(500));
-            BatteryMonitor::Reading battery;
-            if (M5CoreInkSpecific::GetBatteryReading(battery) && !battery.usb)
+            M5StackCoreInk::PowerOffDiagnostics diagnostics;
+            diagnostics.rtcStatus2 = rtc_control_status2();
+            diagnostics.rtcIntActive = RtcIntActive();
+            diagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
+            if (diagnostics.rtcIntActive || diagnostics.buttonPressed)
             {
+                diagnostics.alarmIn_s = rtc_alarm_in_seconds();
+                s_lastDiagnostics = diagnostics;
                 s_powerOffFailures++;
-                s_lastDiagnostics.rtcStatus2 = rtc_control_status2();
-                s_lastDiagnostics.rtcIntActive = RtcIntActive();
-                s_lastDiagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
-                s_lastDiagnostics.alarmIn_s = rtc_alarm_in_seconds();
-                ESP_LOGW(TAG, "Still on after switching off on battery (%u times; RTC status2 0x%02x, INT %s, "
-                              "button %s, alarm in %li s, wait %li s).",
-                         static_cast<unsigned>(s_powerOffFailures), s_lastDiagnostics.rtcStatus2,
-                         s_lastDiagnostics.rtcIntActive ? "active" : "inactive",
-                         s_lastDiagnostics.buttonPressed ? "pressed" : "released",
-                         static_cast<long>(s_lastDiagnostics.alarmIn_s), static_cast<long>(inactiveTime_s));
+                ESP_LOGW(TAG, "Still on after switching off (%u times; RTC status2 0x%02x, INT %s, button %s, alarm in "
+                              "%li s, wait %li s).",
+                         static_cast<unsigned>(s_powerOffFailures), diagnostics.rtcStatus2,
+                         diagnostics.rtcIntActive ? "active" : "inactive",
+                         diagnostics.buttonPressed ? "pressed" : "released",
+                         static_cast<long>(diagnostics.alarmIn_s), static_cast<long>(inactiveTime_s));
             }
             else
-                ESP_LOGD(TAG, "Unable to shutdown because USB power is connected. Delaying instead.");
+            {
+                ESP_LOGD(TAG, "Unable to shutdown because USB power is connected (RTC status2 0x%02x). Delaying instead.",
+                         diagnostics.rtcStatus2);
+                M5CoreInkSpecific::SetExternalPower();
+            }
 
             // Delay until the next task time in case the device did not power off (on USB); "Nu meten" in the device
             // menu ends the wait early.

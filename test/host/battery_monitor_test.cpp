@@ -152,6 +152,21 @@ int main()
 		Check(d.level == Level::Empty, "replay: empty at the end");
 	}
 
+	// External power below the USB threshold (laptop, 1-12-2026: 3.98 to 4.11 V, alarm start before the plug went in):
+	// externalPower wins over knownOnBattery, no hours, and learning starts again.
+	{
+		Model m;
+		State s;
+		bool dirty = false;
+		Reading r = Update(s, 4.00, 1800000000, m, dirty, true);
+		Check(!r.usb && r.hours > 0, "external power: on battery first");
+		r = Update(s, 4.05, 1800000600, m, dirty, true, true);
+		Check(r.usb && r.hours < 0 && r.level == Level::Usb, "external power: USB although started by the alarm");
+		Check(s.sampleSoc < 0 && s.sampleTime == 0, "external power: learning restarts");
+		r = Update(s, 4.04, 1800001200, m, dirty, true);
+		Check(!r.usb && r.hours > 0, "external power: back on battery after the plug is pulled");
+	}
+
 	// Footer texts fit (about 16 characters next to nothing else).
 	Reading day;
 	day.level = Level::Day;

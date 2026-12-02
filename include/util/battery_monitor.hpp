@@ -176,15 +176,18 @@ namespace BatteryMonitor
 	 * knownOnBattery: the device knows it runs on battery (the RTC alarm switched it on, so it was off: USB would have
 	 * kept it on). A full cell that switches off between rounds reads above the USB threshold for hours (up to 4.25 V
 	 * in the Brains4Buildings test), so the voltage alone cannot tell.
+	 * externalPower: the device knows it is powered or charged from outside: it tried to switch itself off and is still
+	 * running (USB holds the power switch on, also below 4.15 V: a laptop on 1-12-2026 read 3.98 to 4.11 V), or a
+	 * BatteryBASE is charging the cell. It wins over knownOnBattery: USB plugged in after an alarm start.
 	 */
 	inline Reading Update(State &state, double voltage, int64_t now, const Model &model, bool &dirty,
-						  bool knownOnBattery = false)
+						  bool knownOnBattery = false, bool externalPower = false)
 	{
 		dirty = false;
 		Reading r;
 		r.voltage = voltage;
 		r.soc = SocFromVoltage(voltage);
-		r.usb = !knownOnBattery && OnUsb(voltage, state);
+		r.usb = externalPower || (!knownOnBattery && OnUsb(voltage, state));
 		r.bars = BarsFor(r.soc);
 
 		if (r.usb)
