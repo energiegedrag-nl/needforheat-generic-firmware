@@ -6,9 +6,7 @@
 #include <mutex>
 #include <string>
 
-#include <esp_adc/adc_oneshot.h>
-#include <esp_adc/adc_cali.h>
-#include <esp_adc/adc_cali_scheme.h>
+#include <adc1_shared.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 
@@ -35,7 +33,6 @@ namespace M5CoreInkSpecific
 
         static bool s_initialized = false;
         static adc_oneshot_unit_handle_t s_adcUnit = nullptr;
-        static adc_cali_handle_t s_adcCali = nullptr; // nullptr: no eFuse calibration, use the raw scale
 
         std::mutex s_mutex;
         BatteryMonitor::Model s_model;
@@ -56,25 +53,16 @@ namespace M5CoreInkSpecific
             if (s_initialized)
                 return;
 
-            // ADC1 channel 7 (GPIO35), 12 dB attenuation (up to about 3.1 V), 12 bits.
-            adc_oneshot_unit_init_cfg_t unitConfig = {};
-            unitConfig.unit_id = ADC_UNIT_1;
-            ESP_ERROR_CHECK(adc_oneshot_new_unit(&unitConfig, &s_adcUnit));
-            adc_oneshot_chan_cfg_t channelConfig = {};
-            channelConfig.atten = ADC_ATTEN_DB_12;
-            channelConfig.bitwidth = ADC_BITWIDTH_12;
-            ESP_ERROR_CHECK(adc_oneshot_config_channel(s_adcUnit, ADC_CHANNEL_7, &channelConfig));
-
-            // Calibration from the eFuse (line fitting is the scheme of the classic ESP32). The legacy esp_adc_cal used
-            // the same eFuse values; check the voltage against a multimeter after the upgrade (the OCV table depends on it).
-            adc_cali_line_fitting_config_t caliConfig = {};
-            caliConfig.unit_id = ADC_UNIT_1;
-            caliConfig.atten = ADC_ATTEN_DB_12;
-            caliConfig.bitwidth = ADC_BITWIDTH_12;
-            if (adc_cali_create_scheme_line_fitting(&caliConfig, &s_adcCali) != ESP_OK)
+            // ADC1 channel 7 (GPIO35), 12 dB attenuation (up to about 3.1 V), 12 bits. ADC1 is shared with the device
+            // firmware (adc1_shared.h); eFuse calibration as the legacy esp_adc_cal did: check the voltage against a
+            // multimeter after the upgrade (the OCV table depends on it).
+            s_adcUnit = adc1_shared_unit();
+            if (s_adcUnit != nullptr)
             {
-                ESP_LOGW(TAG, "No ADC calibration in eFuse: battery voltage less accurate.");
-                s_adcCali = nullptr;
+                adc_oneshot_chan_cfg_t channelConfig = {};
+                channelConfig.atten = ADC_ATTEN_DB_12;
+                channelConfig.bitwidth = ADC_BITWIDTH_12;
+                ESP_ERROR_CHECK(adc_oneshot_config_channel(s_adcUnit, ADC_CHANNEL_7, &channelConfig));
             }
 
             // Add formatters for the battery properties.
@@ -94,11 +82,10 @@ namespace M5CoreInkSpecific
             int count = 0;
             for (int i = 0; i < SAMPLES; i++)
             {
-                int raw = 0, mV = 0;
-                if (adc_oneshot_read(s_adcUnit, ADC_CHANNEL_7, &raw) != ESP_OK)
+                int raw = 0;
+                if (s_adcUnit == nullptr || adc_oneshot_read(s_adcUnit, ADC_CHANNEL_7, &raw) != ESP_OK)
                     continue;
-                if (s_adcCali == nullptr || adc_cali_raw_to_voltage(s_adcCali, raw, &mV) != ESP_OK)
-                    mV = raw * 3100 / 4095;
+                int mV = adc1_shared_raw_to_mv(raw);
                 sum_mV += static_cast<uint32_t>(mV);
                 count++;
             }
