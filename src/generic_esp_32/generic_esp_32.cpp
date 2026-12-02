@@ -1760,7 +1760,7 @@ namespace GenericESP32Firmware
 
         ESP_LOGD(TAG, "Sending data to backend with length: %d, data:\n%s", dataSend.size(), dataSend.c_str());
 
-        ESP_LOGD(TAG, "Remaining heap space: %d", esp_get_free_heap_size());
+        ESP_LOGD(TAG, "Remaining heap space: %u", static_cast<unsigned>(esp_get_free_heap_size()));
 
         return HTTPUtil::HTTPRequest(config, headersReceive, dataReceive, headersSend, dataSend);
     }
