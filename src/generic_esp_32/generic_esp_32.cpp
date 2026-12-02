@@ -235,7 +235,8 @@ namespace GenericESP32Firmware
         static gpio_num_t s_wifiResetLED = LED_WIFI_RESET;
 
 #ifdef M5STACK_COREINK
-        static Screen &s_screen = Screen::Instance();
+        // Not a global reference to Screen::Instance(): that would build the screen (LovyanGFX init, vTaskDelay) during
+        // static initialisation, before the FreeRTOS scheduler runs, and crash at boot on ESP-IDF 6.
 
         static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S);
 
@@ -317,7 +318,7 @@ namespace GenericESP32Firmware
                                 : stage == 1 ? "Klopt het wachtwoord? Is het 2,4 GHz? De module begint opnieuw."
                                              : "Aanmelden en eerste meting versturen...";
             // The counter follows the rows: the number of the step being worked on.
-            s_screen.DisplaySteps("Koppelen", stage == 2 ? "4 van 4" : stage < 0 ? "2 van 4" : "3 van 4", steps, message,
+            Screen::Instance().DisplaySteps("Koppelen", stage == 2 ? "4 van 4" : stage < 0 ? "2 van 4" : "3 van 4", steps, message,
                                   stage == 1 ? "" : "Houd de app open");
         }
 #endif // M5STACK_COREINK
@@ -332,13 +333,13 @@ namespace GenericESP32Firmware
             if (!bearer.empty())
             {
                 // Device was provisioned and activated.
-                s_screen.DisplayInfoQR();
+                Screen::Instance().DisplayInfoQR();
             }
             // If the device was not provisioned and activated,
             // the provisioning QR will still be on screen.
 
             // Let the refresh finish and power the panel down before the power is cut.
-            s_screen.PrepareForPowerOff();
+            Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
         }
 #endif // M5STACK_COREINK
@@ -882,7 +883,7 @@ namespace GenericESP32Firmware
 #if M5STACK_COREINK
         void ShowProvisioningQR()
         {
-            s_screen.DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
+            Screen::Instance().DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
                                            esp_app_get_description()->version);
         }
 
@@ -920,7 +921,7 @@ namespace GenericESP32Firmware
             {
                 if (s_preConfirmUntil == 0 || s_preActionRunning || !s_provisioningScreen)
                     break;
-                s_screen.DisplayMessage(s_preAction.title, paragraphs, "nog " + std::to_string(left) + " s");
+                Screen::Instance().DisplayMessage(s_preAction.title, paragraphs, "nog " + std::to_string(left) + " s");
                 for (int waited = 0; waited < STEP_S * 1000; waited += POLL_MS)
                 {
                     if (s_preConfirmUntil == 0 || s_preActionRunning || !s_provisioningScreen)
@@ -1192,7 +1193,7 @@ namespace GenericESP32Firmware
                 ESP_LOGE(TAG, "The server refused the activation %u times (status %d). Starting provisioning again.",
                          static_cast<unsigned>(failures), status);
 #ifdef M5STACK_COREINK
-                s_screen.DisplayMessage("Koppelen mislukt",
+                Screen::Instance().DisplayMessage("Koppelen mislukt",
                                         {"De server weigert deze module.",
                                          "Zo meteen verschijnt de QR-code weer: scan die opnieuw met de app.",
                                          "Lukt het weer niet? Neem contact op met de onderzoeker."},
@@ -1209,7 +1210,7 @@ namespace GenericESP32Firmware
             const std::string reason = status <= 0 ? "Server niet bereikbaar."
                                        : refused   ? "Server weigert de module."
                                                    : "Server antwoordt met een fout. Is de module al toegevoegd in de app?";
-            s_screen.DisplayMessage("Activeren lukt niet",
+            Screen::Instance().DisplayMessage("Activeren lukt niet",
                                     {reason,
                                      "Nieuwe poging over " + std::to_string(delay_s / 60) + " min.",
                                      "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
@@ -1221,7 +1222,7 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
             rtc_set_alarm(time(nullptr) + delay_s);
             vTaskDelay(Delay::MilliSeconds(250));
-            s_screen.PrepareForPowerOff();
+            Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
             // Still running: USB power keeps the CoreInk on. Wait instead.
 #endif // M5STACK_COREINK
@@ -1245,7 +1246,7 @@ namespace GenericESP32Firmware
 
     void DisplayMessage(const std::string &title, const std::vector<std::string> &paragraphs, const std::string &footer)
     {
-        s_screen.DisplayMessage(title, paragraphs, footer);
+        Screen::Instance().DisplayMessage(title, paragraphs, footer);
     }
 #endif // M5STACK_COREINK
 
@@ -1325,10 +1326,10 @@ namespace GenericESP32Firmware
         const bool scheduledRound = rtc_woken_by_alarm();
         if (!scheduledRound)
             RefreshInfoURL();
-        s_screen.SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
+        Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
         if (!s_pairingShown && !scheduledRound)
         {
-            s_screen.DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
             Scheduler::RequestRunNow(); // the scheduler's first round then runs every task
         }
@@ -1506,7 +1507,7 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
         // No overview yet (just paired, first measurement not in): still leave the menu, or "terug" seems to do
         // nothing.
-        s_screen.DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
+        Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
                                 {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
 #endif // M5STACK_COREINK
     }
@@ -1625,11 +1626,11 @@ namespace GenericESP32Firmware
         auto infoURL = GetInfoURL();
         if (infoURL.empty())
         {
-            s_screen.DisplayMessage("Info", {"Geen infopagina ingesteld voor dit onderzoek.", "Vraag de bewoner die meedoet."}, "Druk: terug");
+            Screen::Instance().DisplayMessage("Info", {"Geen infopagina ingesteld voor dit onderzoek.", "Vraag de bewoner die meedoet."}, "Druk: terug");
             return;
         }
-        s_screen.SetInfoQRDetails(infoURL, QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        s_screen.DisplayInfoQR();
+        Screen::Instance().SetInfoQRDetails(infoURL, QR_PADDING, POST_PROVISIONING_INFO_TEXT);
+        Screen::Instance().DisplayInfoQR();
     }
 
     namespace
@@ -1669,14 +1670,14 @@ namespace GenericESP32Firmware
                 // in a living room at night does more harm than an empty battery.
                 if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
                     Buzzer::Buzz(150, 3);
-                s_screen.DisplayMessage("Batterij bijna leeg",
+                Screen::Instance().DisplayMessage("Batterij bijna leeg",
                                         {"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
                                         "lading " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");
                 return;
             }
             if (battery.level == BatteryMonitor::Level::Empty)
             {
-                s_screen.DisplayMessage("Batterij leeg",
+                Screen::Instance().DisplayMessage("Batterij leeg",
                                         {"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
                                         "");
                 return;
@@ -1713,7 +1714,7 @@ namespace GenericESP32Firmware
             else
                 status.footerLeft = "alles verstuurd";
         }
-        s_screen.DisplayStatus(status);
+        Screen::Instance().DisplayStatus(status);
     }
     } // namespace
 #endif // M5STACK_COREINK

@@ -53,7 +53,7 @@ namespace ControlPanel
 
     static EventGroupHandle_t s_events = xEventGroupCreate();
 
-    Screen &sc = Screen::Instance();
+    // Screen::Instance() on use, not in a global: see generic_esp_32.cpp (no screen init before the scheduler runs).
     Menu menuState;
 
     static PresenceDetection::UseBluetooth *useBluetoothPtr = nullptr;
@@ -74,7 +74,7 @@ namespace ControlPanel
 
         // Add "terug" to the end of the OnboardedLines vector
         onboardedLines.push_back("terug");
-        sc.DrawMenu(onboardedLines, position);
+        Screen::Instance().DrawMenu(onboardedLines, position);
     }
 
     void CreateOnboardedSmartphone()
@@ -93,7 +93,7 @@ namespace ControlPanel
         // Add "terug" to the end of the OnboardedLines vector
 
         createOnboardedSmartphoneScreenLines.push_back("terug");
-        sc.DrawMenu(createOnboardedSmartphoneScreenLines, 5);
+        Screen::Instance().DrawMenu(createOnboardedSmartphoneScreenLines, 5);
     }
 
 
@@ -106,7 +106,7 @@ namespace ControlPanel
             "Nee",
             "terug"
         };
-        sc.DrawMenu(infoScreenLines, highlightedLine);
+        Screen::Instance().DrawMenu(infoScreenLines, highlightedLine);
     }
 
 
@@ -129,7 +129,7 @@ namespace ControlPanel
         ResetState();
         DeviceMenu::Close();
 #else
-        sc.DisplayInfoQR();
+        Screen::Instance().DisplayInfoQR();
         ResetState();
 #endif
     }
@@ -141,7 +141,7 @@ namespace ControlPanel
 #ifdef M5STACK_COREINK
         DeviceMenu::SubmenuDone();
 #else
-        sc.DisplayInfoQR();
+        Screen::Instance().DisplayInfoQR();
 #endif
     }
 
