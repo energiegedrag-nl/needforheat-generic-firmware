@@ -728,7 +728,7 @@ namespace GenericESP32Firmware
         {
             ESP_LOGD(TAG, "Initializing provisioning.");
 
-            network_prov_mgr_config_t wifiProvConfig;
+            network_prov_mgr_config_t wifiProvConfig = {}; // zero: network_provisioning added fields (e.g. Wi-Fi connection attempts: 0 = default)
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
             wifiProvConfig.scheme = network_prov_scheme_ble;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
