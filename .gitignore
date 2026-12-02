@@ -11,3 +11,4 @@ extensions.json
 .vscode/extensions.json
 sdkconfig.*
 !sdkconfig.defaults*
+!sdkconfig.secure.example
