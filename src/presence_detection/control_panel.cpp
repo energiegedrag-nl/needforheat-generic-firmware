@@ -355,7 +355,7 @@ namespace ControlPanel
         leftButton.mode = GPIO_MODE_INPUT;
         leftButton.pin_bit_mask = (1ULL << GPIO_NUM_37);
         leftButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        leftButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        leftButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         auto err = gpio_config(&leftButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'up'");
 
@@ -364,7 +364,7 @@ namespace ControlPanel
         pressButton.mode = GPIO_MODE_INPUT;
         pressButton.pin_bit_mask = (1ULL << GPIO_NUM_38);
         pressButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        pressButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        pressButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         err = gpio_config(&pressButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'press'");
 
@@ -373,7 +373,7 @@ namespace ControlPanel
         rightButton.mode = GPIO_MODE_INPUT;
         rightButton.pin_bit_mask = (1ULL << GPIO_NUM_39);
         rightButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        rightButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        rightButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         err = gpio_config(&rightButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'down'");
 

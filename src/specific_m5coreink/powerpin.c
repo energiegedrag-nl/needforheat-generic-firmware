@@ -1,7 +1,7 @@
 #include <specific_m5coreink/powerpin.h>
 
 #include <driver/gpio.h>
-#include <driver/uart.h>
+#include <soc/io_mux_reg.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -35,7 +35,9 @@ void powerpin_reset() {
 
     gpio_set_level(GPIO_NUM_12,0);
 
-    // Still running: on USB power (or the power did not go off). Restore the UART TX pin.
+    // Still running: on USB power (or the power did not go off). Give GPIO1 back to UART0 TX through the IO MUX (its
+    // own function there). uart_set_pin() refuses since ESP-IDF 5: the console reserved GPIO1 ("GPIO 1 is not usable"),
+    // so the serial log stayed silent after the first power-off attempt.
     vTaskDelay(pdMS_TO_TICKS(200));
-    uart_set_pin(UART_NUM_0, GPIO_NUM_1, GPIO_NUM_3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    PIN_FUNC_SELECT(PERIPHS_IO_MUX_U0TXD_U, FUNC_U0TXD_U0TXD);
 }

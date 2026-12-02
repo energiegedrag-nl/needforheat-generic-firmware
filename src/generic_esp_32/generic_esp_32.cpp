@@ -975,8 +975,7 @@ namespace GenericESP32Firmware
                 gpio_config_t config = {};
                 config.intr_type = GPIO_INTR_NEGEDGE;
                 config.mode = GPIO_MODE_INPUT;
-                config.pin_bit_mask = 1ULL << pin;
-                config.pull_up_en = GPIO_PULLUP_ENABLE;
+                config.pin_bit_mask = 1ULL << pin; // GPIO 38/39: input-only, external pull-ups on the CoreInk
                 gpio_config(&config);
             }
             // Long press (5 s) on the dial asks; a short turn down confirms. After provisioning the presence menu

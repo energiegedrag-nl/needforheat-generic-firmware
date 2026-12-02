@@ -273,23 +273,40 @@ namespace PresenceDetection
 
 			ESP_LOGD(TAG, "Bluedroid status: %d", esp_bluedroid_get_status());
 
-			esp_bt_controller_config_t bluetoothConfig = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+			// Each step only when needed: right after BLE provisioning the stack may still be (partly) up.
+			auto failed = [](esp_err_t e) {
+				xEventGroupSetBits(s_events, EVENT_BT_DISABLED); // nobody may wait for a stack that never came up
+				xEventGroupClearBits(s_events, EVENT_BT_ENABLED);
+				return e;
+			};
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE)
+			{
+				esp_bt_controller_config_t bluetoothConfig = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+				err = esp_bt_controller_init(&bluetoothConfig);
+				if (Error::CheckAppendName(err, TAG, "An error occured when initializing BT controller"))
+					return failed(err);
+			}
 
-			err = esp_bt_controller_init(&bluetoothConfig);
-			if (Error::CheckAppendName(err, TAG, "An error occured when initializing BT controller"))
-				return err;
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED)
+			{
+				err = esp_bt_controller_enable(ESP_BT_MODE_BTDM);
+				if (Error::CheckAppendName(err, TAG, "An error occured when enabling BT controller"))
+					return failed(err);
+			}
 
-			err = esp_bt_controller_enable(ESP_BT_MODE_BTDM);
-			if (Error::CheckAppendName(err, TAG, "An error occured when enabling BT controller"))
-				return err;
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED)
+			{
+				err = esp_bluedroid_init();
+				if (Error::CheckAppendName(err, TAG, "An error occured when initializing bluedroid"))
+					return failed(err);
+			}
 
-			err = esp_bluedroid_init();
-			if (Error::CheckAppendName(err, TAG, "An error occured when initializing bluedroid"))
-				return err;
-
-			err = esp_bluedroid_enable();
-			if (Error::CheckAppendName(err, TAG, "An error occured when enabling bluedroid"))
-				return err;
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED)
+			{
+				err = esp_bluedroid_enable();
+				if (Error::CheckAppendName(err, TAG, "An error occured when enabling bluedroid"))
+					return failed(err);
+			}
 
 			err = esp_ble_gatt_set_local_mtu(500);
 			if (Error::CheckAppendName(err, TAG, "An error occured when setting local MTU"))
@@ -355,24 +372,32 @@ namespace PresenceDetection
 		{
 			ESP_LOGD(TAG, "Disabling Bluetooth");
 
-			err = esp_bluedroid_disable();
-			if (Error::CheckAppendName(err, TAG, "An error occured when disabling bluedroid"))
-				return err;
-
-			err = esp_bluedroid_deinit();
-			if (Error::CheckAppendName(err, TAG, "An error occured when deinitializing bluedroid"))
-				return err;
-
-			err = esp_bt_controller_disable();
-			if (Error::CheckAppendName(err, TAG, "An error occured when disabling BT controller"))
-				return err;
-
-			auto err = esp_bt_controller_deinit();
-			if (Error::CheckAppendName(err, TAG, "An error occured when deinitializing BT controller"))
-				return err;
+			// Best effort, step by step from the state the stack is really in (an earlier step may have failed, or BLE
+			// provisioning left Bluedroid on). EVENT_BT_DISABLED is set in every case: the upload task waits for it
+			// (WaitIfBluetoothActive), so a failed teardown used to hold the upload until the scheduler's 10-minute
+			// timeout restarted the device (first round after pairing, LRM v2.0.0-rc.2).
+			esp_err_t first = ESP_OK;
+			auto step = [&first](esp_err_t e, const char *what) {
+				if (e != ESP_OK)
+				{
+					ESP_LOGW(TAG, "%s: %s", what, esp_err_to_name(e));
+					if (first == ESP_OK)
+						first = e;
+				}
+			};
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED)
+				step(esp_bluedroid_disable(), "Disabling Bluedroid");
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED)
+				step(esp_bluedroid_deinit(), "Deinitializing Bluedroid");
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED)
+				step(esp_bt_controller_disable(), "Disabling the BT controller");
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED)
+				step(esp_bt_controller_deinit(), "Deinitializing the BT controller");
 
 			xEventGroupSetBits(s_events, EVENT_BT_DISABLED);
 			xEventGroupClearBits(s_events, EVENT_BT_ENABLED);
+			if (first != ESP_OK)
+				return first;
 		}
 
 		return ESP_OK;

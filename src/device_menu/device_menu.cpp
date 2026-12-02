@@ -389,8 +389,7 @@ namespace DeviceMenu
             gpio_config_t config = {};
             config.intr_type = GPIO_INTR_NEGEDGE;
             config.mode = GPIO_MODE_INPUT;
-            config.pin_bit_mask = 1ULL << pin;
-            config.pull_up_en = GPIO_PULLUP_ENABLE;
+            config.pin_bit_mask = 1ULL << pin; // GPIO 37-39: input-only, external pull-ups on the CoreInk
             gpio_config(&config);
         }
         Buttons::ButtonPressHandler::AddButton(GPIO_NUM_37, "Menu up", 0, Up, nullptr);
