@@ -2,6 +2,7 @@
 
 #include <esp_log.h>
 #include <esp_partition.h>
+#include <spi_flash_mmap.h> // SPI_FLASH_SEC_SIZE (ESP-IDF 5+)
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
