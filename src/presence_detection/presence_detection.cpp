@@ -295,7 +295,7 @@ namespace PresenceDetection
 			if (Error::CheckAppendName(err, TAG, "An error occured when setting local MTU"))
 				return err;
 
-			err = esp_bt_dev_set_device_name(getDevName().c_str());
+			err = esp_bt_gap_set_device_name(getDevName().c_str()); // classic BT name (esp_bt_dev_set_device_name left ESP-IDF 6)
 			if (Error::CheckAppendName(err, TAG, "An error occured when setting device name"))
 				return err;
 
