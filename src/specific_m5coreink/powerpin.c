@@ -24,7 +24,26 @@ void powerpin_set() {
 // powers that chip and, through it, the USB 5V net, which keeps the power switch on (USB_5V -> D19 -> Q5): GPIO12 low
 // alone does not switch the device off. M5Stack's fix (M5-CoreInk 9973ea57, "Fix shutdown() not working"): drive
 // GPIO1 low before releasing GPIO12, and keep it low: see powerpin_restore_console().
+// The power button (GPIO27) and the top button (GPIO5) are inputs with the ESP32's internal pull-up. While the 3V3
+// rail collapses those pull-ups collapse with it, and the button nets can look pressed to the CoreInk's power switch:
+// on 2-12-2026 a CoreInk on battery sometimes came back on right after switching off ("Opgestart", no RTC alarm;
+// before the VDD_SDIO eFuse it then hung silently, see the README). Let the buttons float before the power is cut.
+static void buttons_float(bool floating) {
+    const gpio_num_t pins[] = {GPIO_NUM_27, GPIO_NUM_5};
+    for (int i = 0; i < 2; i++) {
+        if (floating) {
+            gpio_intr_disable(pins[i]);
+            gpio_set_pull_mode(pins[i], GPIO_FLOATING);
+        } else {
+            gpio_set_pull_mode(pins[i], GPIO_PULLUP_ONLY);
+            gpio_intr_enable(pins[i]);
+        }
+    }
+}
+
 void powerpin_reset() {
+    buttons_float(true);
+
     gpio_config_t config = {
         .pin_bit_mask = (1ULL << GPIO_NUM_1),
         .mode = GPIO_MODE_OUTPUT
@@ -42,4 +61,8 @@ void powerpin_reset() {
 // power button seen low), restarted itself or hung, and the next round's alarm never got the chance (2-12-2026).
 void powerpin_restore_console() {
     PIN_FUNC_SELECT(PERIPHS_IO_MUX_U0TXD_U, FUNC_U0TXD_U0TXD);
+}
+
+void powerpin_restore_buttons() {
+    buttons_float(false);
 }

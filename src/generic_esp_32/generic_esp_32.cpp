@@ -352,6 +352,11 @@ namespace GenericESP32Firmware
             // Let the refresh finish and power the panel down before the power is cut.
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
+
+            // Still running: USB keeps it on. Buttons and serial log back.
+            vTaskDelay(Delay::MilliSeconds(500));
+            powerpin_restore_buttons();
+            powerpin_restore_console();
         }
 #endif // M5STACK_COREINK
 
@@ -1235,6 +1240,9 @@ namespace GenericESP32Firmware
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
             // Still running: USB power keeps the CoreInk on. Wait instead.
+            vTaskDelay(Delay::MilliSeconds(500));
+            powerpin_restore_buttons();
+            powerpin_restore_console();
 #endif // M5STACK_COREINK
             vTaskDelay(Delay::Seconds(delay_s));
             esp_restart();

@@ -166,6 +166,8 @@ namespace M5StackCoreInk
             M5StackCoreInk::PowerOffDiagnostics diagnostics;
             diagnostics.rtcStatus2 = rtc_control_status2();
             diagnostics.rtcIntActive = RtcIntActive();
+            powerpin_restore_buttons(); // still running: pull-ups back before reading the button
+            vTaskDelay(Delay::MilliSeconds(5));
             diagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
             if (diagnostics.rtcIntActive || diagnostics.buttonPressed)
             {
