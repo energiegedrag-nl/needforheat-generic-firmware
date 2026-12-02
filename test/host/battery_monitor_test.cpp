@@ -22,35 +22,45 @@ static bool Near(double a, double b, double eps = 1e-6) { return std::fabs(a - b
 
 int main()
 {
-	// State of charge from the resting voltage.
-	Check(Near(SocFromVoltage(4.25), 1.0), "above full");
-	Check(Near(SocFromVoltage(4.20), 1.0), "full");
-	Check(Near(SocFromVoltage(3.84), 0.50), "half");
-	Check(Near(SocFromVoltage(3.835), 0.4875), "interpolated (three quarters between 3.82 and 3.84 V)");
-	Check(Near(SocFromVoltage(3.27), 0.0), "empty");
+	// State of charge from the voltage (table from the Brains4Buildings test, see the header).
+	Check(Near(SocFromVoltage(4.30), 1.0), "above full");
+	Check(Near(SocFromVoltage(4.24), 1.0), "full");
+	Check(Near(SocFromVoltage(3.88), 0.524), "about half");
+	Check(Near(SocFromVoltage(3.87), 0.5065), "interpolated (halfway between 3.86 and 3.88 V)");
+	Check(Near(SocFromVoltage(3.70), 0.076), "knee (about 10 h left)");
+	Check(Near(SocFromVoltage(3.60), 0.025), "about 3 h left");
+	Check(Near(SocFromVoltage(3.40), 0.005), "about 40 minutes left");
+	Check(Near(SocFromVoltage(3.30), 0.0), "empty");
 	Check(Near(SocFromVoltage(3.0), 0.0), "below empty");
 	Check(SocFromVoltage(3.13) == 0.0, "3.13 V (first home test) is empty");
 
-	// USB: near 4.2 V, or a clear rise between two readings.
+	// USB: near 4.2 V, a clear rise between two readings, or a full cell held by the charger.
 	State s;
 	Check(OnUsb(4.18, s), "usb by voltage");
 	Check(!OnUsb(4.05, s), "no usb without history");
+	Check(!OnUsb(4.14, s), "4.14 V on battery is not usb");
+	s.level = Level::Usb;
+	Check(OnUsb(4.14, s), "full cell on the charger (4.14 V for hours) stays usb");
+	Check(!OnUsb(4.10, s), "below 4.12 V: plug pulled");
+	s.level = Level::Ok;
 	s.lastVoltage = 3.80;
 	Check(OnUsb(3.86, s), "usb by rise");
 	Check(!OnUsb(3.82, s), "small rise is noise");
 
-	Model m; // 5195 J, 85% usable, 18 J/h
-	// Full battery: (1 - 0.03) * 5195 * 0.85 / 18 = 238 h.
-	Check(Near(HoursLeft(1.0, m, 1.0), 0.97 * m.capacity_J * 0.85 / 18.0, 1e-6) && HoursLeft(1.0, m, 1.0) > 230, "hours full (about 10 days)");
-	Check(Near(HoursLeft(0.02, m, 1.0), 0.0), "hours below empty");
+	Model m; // 5195 J, 85% usable, 34 J/h
+	// Full battery: (1 - 0.005) * 5195 * 0.85 / 34 = 129 h, as in the Brains4Buildings test (about 128 h).
+	Check(HoursLeft(1.0, m, 1.0) > 120 && HoursLeft(1.0, m, 1.0) < 140, "hours of a full battery");
+	Check(Near(HoursLeft(0.004, m, 1.0), 0.0), "hours below empty");
 	Check(Near(HoursLeft(0.5, m, 2.0), HoursLeft(0.5, m, 1.0) / 2), "factor halves the hours");
+	Check(HoursLeft(1.0, m, MAX_FACTOR) < 8, "a device that stays on (about 490 J/h) can learn hours");
 
 	// Levels and hysteresis.
 	Check(LevelFor(100, 0.5, m, Level::Unknown) == Level::Ok, "ok");
 	Check(LevelFor(20, 0.5, m, Level::Ok) == Level::Day, "day");
 	Check(LevelFor(5, 0.5, m, Level::Day) == Level::Today, "today");
 	Check(LevelFor(0.5, 0.5, m, Level::Today) == Level::Critical, "critical");
-	Check(LevelFor(10, 0.02, m, Level::Ok) == Level::Empty, "empty by charge");
+	Check(LevelFor(10, 0.004, m, Level::Ok) == Level::Empty, "empty by charge");
+	Check(LevelFor(30, 0.02, m, Level::Ok) == Level::Critical, "past the knee: critical whatever the hours say");
 	Check(LevelFor(6.5, 0.5, m, Level::Today) == Level::Today, "no flapping back to day at 6.5 h");
 	Check(LevelFor(8, 0.5, m, Level::Today) == Level::Day, "back to day at 8 h");
 	Check(LevelFor(1.1, 0.5, m, Level::Critical) == Level::Critical, "no flapping out of critical");
@@ -64,23 +74,98 @@ int main()
 	bool dirty = false;
 	Reading r = Update(st, 4.19, 1000, m, dirty);
 	Check(r.usb && r.level == Level::Usb && dirty, "update on usb");
-	r = Update(st, 4.10, 2000, m, dirty); // plug pulled: below 4.15 and not rising
+	r = Update(st, 4.10, 2000, m, dirty); // plug pulled: below 4.12 and not rising
 	Check(!r.usb && r.level == Level::Ok && st.sampleTime == 2000 && dirty, "plug pulled: learning starts");
 	double soc0 = st.sampleSoc;
 	r = Update(st, 4.095, 2000 + 600, m, dirty);
 	Check(st.sampleTime == 2000 && Near(st.factor, 1.0), "too soon to learn");
-	// 4 hours later the charge dropped from ~0.88 to 0.80: (0.08 * 5195 * 0.85 / 4) = 88 J/h, ratio ~4.9 -> capped step.
-	r = Update(st, 4.02, 2000 + 4 * 3600, m, dirty);
-	double ratio = (soc0 - 0.80) * m.capacity_J * m.usable / 4.0 / m.perHour_J;
-	Check(Near(st.factor, std::min(4.0, 0.7 + 0.3 * ratio), 1e-9), "factor learned");
-	Check(st.sampleTime == 2000 + 4 * 3600 && Near(st.sampleSoc, 0.80), "new learning point");
+	// 12 hours later the charge dropped from 0.88 to 0.78, close to the model: a smoothed step.
+	r = Update(st, 4.01, 2000 + 12 * 3600, m, dirty);
+	double soc1 = SocFromVoltage(4.01);
+	double ratio = (soc0 - soc1) * m.capacity_J * m.usable / 12.0 / m.perHour_J;
+	Check(ratio > 0.5 && ratio < 2 && Near(st.factor, 0.7 + 0.3 * ratio, 1e-9), "factor learned (smoothed)");
+	Check(st.sampleTime == 2000 + 12 * 3600 && Near(st.sampleSoc, soc1), "new learning point");
 	Check(dirty, "learning step is written");
-	double hoursWithFactor = r.hours;
-	Check(Near(hoursWithFactor, HoursLeft(0.80, m, st.factor)), "hours use the factor");
-	r = Update(st, 4.019, 2000 + 4 * 3600 + 600, m, dirty);
+	Check(Near(r.hours, HoursLeft(soc1, m, st.factor)), "hours use the factor");
+	r = Update(st, 4.009, 2000 + 12 * 3600 + 600, m, dirty);
 	Check(!dirty, "unchanged reading is not written (spares the flash)");
-	r = Update(st, 4.18, 2000 + 5 * 3600, m, dirty);
-	Check(r.usb && st.sampleSoc < 0 && st.factor > 1.0, "usb again: learning point dropped, factor kept");
+	double learned = st.factor;
+	r = Update(st, 4.18, 2000 + 13 * 3600, m, dirty);
+	Check(r.usb && st.sampleSoc < 0 && Near(st.factor, learned), "usb again: learning point dropped, factor kept");
+
+	// A device that uses far more than modelled (one that does not switch off) learns it in one step.
+	{
+		State high;
+		Update(high, 4.05, 1000, m, dirty);			   // 0.81
+		Update(high, 3.95, 1000 + 2 * 3600, m, dirty); // 0.68 after 2 h: about 290 J/h
+		Check(high.factor > 5, "far-off model corrected at once");
+	}
+
+	// A full cell on battery reads above the USB threshold; after a wake-up by the RTC alarm it is known to be battery.
+	{
+		State fresh;
+		Check(Update(fresh, 4.22, 1000, m, dirty).usb, "4.22 V without a hint: usb");
+		State known;
+		Reading k = Update(known, 4.22, 1000, m, dirty, true);
+		Check(!k.usb && k.hours > 100 && k.level == Level::Ok, "4.22 V woken by the RTC alarm: battery, days left");
+	}
+
+	// Replay of the Brains4Buildings discharge (minutes after the start, voltage x 100; 29-8 to 3-9-2022, a living room
+	// module that switches off between rounds, 10-minute rounds; digitized from the report, every 2 hours).
+	{
+		static const int curve[][2] = {
+			{0, 425}, {120, 423}, {240, 421}, {360, 419}, {480, 416}, {600, 415}, {720, 414}, {840, 411}, {960, 410},
+			{1080, 409}, {1200, 409}, {1320, 407}, {1440, 406}, {1560, 403}, {1680, 401}, {1800, 400}, {1920, 400},
+			{2040, 399}, {2160, 398}, {2280, 398}, {2400, 396}, {2520, 395}, {2640, 394}, {2760, 393}, {2880, 392},
+			{3000, 392}, {3120, 392}, {3240, 391}, {3360, 391}, {3480, 390}, {3600, 389}, {3720, 387}, {3840, 387},
+			{3960, 386}, {4080, 384}, {4200, 383}, {4320, 382}, {4440, 382}, {4560, 381}, {4680, 381}, {4800, 381},
+			{4920, 379}, {5040, 379}, {5160, 379}, {5280, 379}, {5400, 379}, {5520, 379}, {5640, 379}, {5760, 379},
+			{5880, 377}, {6000, 377}, {6120, 377}, {6240, 376}, {6360, 375}, {6480, 375}, {6600, 374}, {6720, 373},
+			{6840, 371}, {6960, 371}, {7080, 370}, {7200, 370}, {7320, 370}, {7440, 366}, {7459, 363}, {7519, 359},
+			{7579, 353}, {7609, 350}, {7639, 344}, {7669, 338}, {7699, 330}};
+		constexpr int END = 7699; // 3.30 V
+		State d;
+		bool ok = true;
+		bool warnedBeforeEnd = false;
+		for (const auto &p : curve)
+		{
+			double left_h = (END - p[0]) / 60.0;
+			// Every round on battery starts with a wake-up by the RTC alarm.
+			Reading x = Update(d, p[1] / 100.0, 1795000000 + p[0] * 60, m, dirty, true);
+			if (x.usb)
+				ok = false;
+			if (left_h >= 6 && x.hours >= 0 && (x.hours < 0.5 * left_h || x.hours > 2.0 * left_h))
+			{
+				std::printf("  replay %d min: %.2f V, %.1f h estimated, %.1f h left\n", p[0], p[1] / 100.0, x.hours, left_h);
+				ok = false;
+			}
+			if (left_h > 4 && (x.level == Level::Critical || x.level == Level::Empty))
+			{
+				std::printf("  replay %d min: critical with %.1f h left\n", p[0], left_h);
+				ok = false;
+			}
+			if (left_h <= 4 && left_h > 0.2 && x.level == Level::Critical)
+				warnedBeforeEnd = true;
+		}
+		Check(ok, "replay: on battery, hours within 0.5 to 2 times the real time left, no early critical");
+		Check(warnedBeforeEnd, "replay: critical in the last hours, before the end");
+		Check(d.level == Level::Empty, "replay: empty at the end");
+	}
+
+	// External power below the USB threshold (laptop, 1-12-2026: 3.98 to 4.11 V, alarm start before the plug went in):
+	// externalPower wins over knownOnBattery, no hours, and learning starts again.
+	{
+		Model m;
+		State s;
+		bool dirty = false;
+		Reading r = Update(s, 4.00, 1800000000, m, dirty, true);
+		Check(!r.usb && r.hours > 0, "external power: on battery first");
+		r = Update(s, 4.05, 1800000600, m, dirty, true, true);
+		Check(r.usb && r.hours < 0 && r.level == Level::Usb, "external power: USB although started by the alarm");
+		Check(s.sampleSoc < 0 && s.sampleTime == 0, "external power: learning restarts");
+		r = Update(s, 4.04, 1800001200, m, dirty, true);
+		Check(!r.usb && r.hours > 0, "external power: back on battery after the plug is pulled");
+	}
 
 	// Footer texts fit (about 16 characters next to nothing else).
 	Reading day;
@@ -120,7 +205,7 @@ int main()
 			  Near(b.factor, 1.234) && b.level == Level::Day,
 		  "round trip");
 	State c;
-	Check(!Parse("", c) && !Parse("3.9,1,0.5,1.0", c) && !Parse("3.9,1,0.5,1.0,3x", c) && !Parse("3.9,1,0.5,99,3", c),
+	Check(!Parse("", c) && !Parse("3.9,1,0.5,1.0", c) && !Parse("3.9,1,0.5,1.0,3x", c) && !Parse("3.9,1,0.5,99,3", c) && !Parse("3.9,1,0.5,0.01,3", c),
 		  "parse rejects garbage");
 
 	if (failures)

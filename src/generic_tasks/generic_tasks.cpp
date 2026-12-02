@@ -7,6 +7,7 @@
 
 #ifdef M5STACK_COREINK
 #include <specific_m5coreink/battery_voltage.hpp>
+#include "../scheduler/platform_m5stack_coreink.hpp"
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
@@ -56,6 +57,31 @@ namespace GenericTasks
 
 		Measurements::Measurement measurement("heartbeat", heartbeatCounter);
 		secureUploadQueue.AddMeasurement(measurement);
+
+#ifdef M5STACK_COREINK
+		// Diagnostics: on battery the device should switch off between rounds (then the heartbeat restarts at 1 every
+		// round). Only sent when it failed, so a healthy device uploads nothing extra.
+		uint32_t failures = M5StackCoreInk::PowerOffFailures();
+		if (failures > 0)
+		{
+			Measurements::Measurement::AddFormatter("power_off_failures", "%d");
+			Measurements::Measurement powerOff("power_off_failures", static_cast<int>(failures));
+			secureUploadQueue.AddMeasurement(powerOff);
+
+			// What held the power on at the last failure (TODO battery): RTC status register 2, whether the RTC INT
+			// output was active, and how far ahead the alarm was set (should be about the wait, e.g. ~590 s).
+			auto diagnostics = M5StackCoreInk::LastPowerOffDiagnostics();
+			Measurements::Measurement::AddFormatter("rtc_status2", "%d");
+			Measurements::Measurement::AddFormatter("rtc_int", "%d");
+			Measurements::Measurement::AddFormatter("rtc_alarm_in__s", "%d");
+			Measurements::Measurement status2("rtc_status2", static_cast<int>(diagnostics.rtcStatus2));
+			Measurements::Measurement rtcInt("rtc_int", diagnostics.rtcIntActive ? 1 : 0);
+			Measurements::Measurement alarmIn("rtc_alarm_in__s", static_cast<int>(diagnostics.alarmIn_s));
+			secureUploadQueue.AddMeasurement(status2);
+			secureUploadQueue.AddMeasurement(rtcInt);
+			secureUploadQueue.AddMeasurement(alarmIn);
+		}
+#endif
 	}
 
 	void TimeSyncTask(void *taskInfo)

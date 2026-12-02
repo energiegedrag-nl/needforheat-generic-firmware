@@ -32,6 +32,30 @@ bool rtc_woken_by_alarm() {
   return s_woken_by_alarm;
 }
 
+uint8_t rtc_control_status2() {
+  uint8_t reg = 0;
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_READ, &reg);
+  return reg;
+}
+
+static int bcd(uint8_t value) {
+  return (value >> 4) * 10 + (value & 0x0f);
+}
+
+int32_t rtc_alarm_in_seconds() {
+  // 0x02..0x08: seconds, minutes, hours, day, weekday, month, year; 0x09..0x0C: alarm minute, hour, day, weekday.
+  uint8_t r[11] = {0};
+  if (bm8563.read(bm8563.handle, BM8563_ADDRESS, BM8563_SECONDS, r, sizeof(r)) != BM8563_OK)
+    return -1;
+  ESP_LOGW("RTC", "time %02x:%02x:%02x day %02x wd %02x; alarm min %02x hour %02x day %02x wd %02x",
+           r[2], r[1], r[0], r[3], r[4], r[7], r[8], r[9], r[10]);
+  if (r[7] & BM8563_ALARM_DISABLE)
+    return -2;
+  int32_t now = bcd(r[2] & 0x3f) * 3600 + bcd(r[1] & 0x7f) * 60 + bcd(r[0] & 0x7f);
+  int32_t alarm = bcd(r[8] & 0x3f) * 3600 + bcd(r[7] & 0x7f) * 60;
+  return ((alarm - now) % 86400 + 86400) % 86400;
+}
+
 // copy system time to rtc
 void rtc_syncronize_rtc_time() {
  time_t current_time;

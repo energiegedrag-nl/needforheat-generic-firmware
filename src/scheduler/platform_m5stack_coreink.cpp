@@ -7,12 +7,14 @@
 #include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_wifi.h>
+#include <driver/gpio.h>
 #include <driver/uart.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
 #include <util/delay.hpp>
+#include <specific_m5coreink/battery_voltage.hpp>
 #include <specific_m5coreink/powerpin.h>
 #include <specific_m5coreink/rtc.h>
 #include <util/screen.hpp>
@@ -36,8 +38,42 @@ constexpr double LIGHT_SLEEP_THRESHOLD_s = 10;
 
 constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 
+namespace
+{
+    uint32_t s_powerOffFailures = 0;
+    M5StackCoreInk::PowerOffDiagnostics s_lastDiagnostics;
+
+    // GPIO19 reads the RTC INT line (external pull-up R37, diode D12 to INT): low while INT is active.
+    bool RtcIntActive()
+    {
+        static bool configured = false;
+        if (!configured)
+        {
+            gpio_config_t config = {};
+            config.pin_bit_mask = 1ULL << GPIO_NUM_19;
+            config.mode = GPIO_MODE_INPUT;
+            config.pull_up_en = GPIO_PULLUP_DISABLE;
+            config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+            config.intr_type = GPIO_INTR_DISABLE;
+            gpio_config(&config);
+            configured = true;
+        }
+        return gpio_get_level(GPIO_NUM_19) == 0;
+    }
+}
+
 namespace M5StackCoreInk
 {
+    uint32_t PowerOffFailures()
+    {
+        return s_powerOffFailures;
+    }
+
+    PowerOffDiagnostics LastPowerOffDiagnostics()
+    {
+        return s_lastDiagnostics;
+    }
+
     void WaitUntilNextTaskTime(time_t nextTaskTime_s)
     {
         // Calculate remaining time until nextTaskTime_s.
@@ -104,7 +140,33 @@ namespace M5StackCoreInk
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
 
-            ESP_LOGD(TAG, "Unable to shutdown because USB power is connected. Delaying instead.");
+            // Still running. Since the GPIO1 fix (v3.5.0-rc.3) a CoreInk on battery does switch off, so what holds the
+            // power on is USB (USB_5V -> D19 -> Q5), unless the RTC INT output or the power button does. USB is not
+            // always visible in the voltage (a laptop on 1-12-2026: 3.98 to 4.11 V, below the 4.15 V threshold), so
+            // only RTC INT or the button count as a failed power-off; anything else is external power.
+            vTaskDelay(Delay::MilliSeconds(500));
+            M5StackCoreInk::PowerOffDiagnostics diagnostics;
+            diagnostics.rtcStatus2 = rtc_control_status2();
+            diagnostics.rtcIntActive = RtcIntActive();
+            diagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
+            if (diagnostics.rtcIntActive || diagnostics.buttonPressed)
+            {
+                diagnostics.alarmIn_s = rtc_alarm_in_seconds();
+                s_lastDiagnostics = diagnostics;
+                s_powerOffFailures++;
+                ESP_LOGW(TAG, "Still on after switching off (%u times; RTC status2 0x%02x, INT %s, button %s, alarm in "
+                              "%li s, wait %li s).",
+                         static_cast<unsigned>(s_powerOffFailures), diagnostics.rtcStatus2,
+                         diagnostics.rtcIntActive ? "active" : "inactive",
+                         diagnostics.buttonPressed ? "pressed" : "released",
+                         static_cast<long>(diagnostics.alarmIn_s), static_cast<long>(inactiveTime_s));
+            }
+            else
+            {
+                ESP_LOGD(TAG, "Unable to shutdown because USB power is connected (RTC status2 0x%02x). Delaying instead.",
+                         diagnostics.rtcStatus2);
+                M5CoreInkSpecific::SetExternalPower();
+            }
 
             // Delay until the next task time in case the device did not power off (on USB); "Nu meten" in the device
             // menu ends the wait early.

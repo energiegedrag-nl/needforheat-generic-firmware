@@ -38,6 +38,7 @@
 #include <specific_m5coreink/powerpin.h>
 #include <specific_m5coreink/rtc.h>
 #include <specific_m5coreink/battery_voltage.hpp>
+#include <specific_m5coreink/battery_base.hpp>
 #include <scheduler.hpp>
 #include <generic_tasks.hpp>
 #include <measurements.hpp>
@@ -59,6 +60,7 @@
 #endif // ESP32DEV
 #if M5STACK_COREINK
 #include "platform_m5stack_coreink.hpp"
+#include "../scheduler/platform_m5stack_coreink.hpp"
 #include <specific_m5coreink/power_off_timeout.hpp>
 #endif // M5STACK_COREINK
 
@@ -1332,6 +1334,20 @@ namespace GenericESP32Firmware
         if (PostProvisioningNeeded())
             PostProvisioning();
 
+        // booted_fw after every version change. Provisioning and the OTA check send it in their own cases (and store
+        // it as reported_fw); a USB flash without new provisioning did not, so the server kept the old version while the
+        // screen showed the running one. Devices without the key report once.
+        {
+            std::string reported;
+            std::string running = esp_ota_get_app_description()->version;
+            if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != running)
+            {
+                ESP_LOGI(TAG, "Reporting booted_fw %s (last reported: %s).", running.c_str(),
+                         reported.empty() ? "none" : reported.c_str());
+                OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", running);
+            }
+        }
+
         ESP_LOGI(TAG, "Finished initialization.");
     }
 
@@ -1571,6 +1587,31 @@ namespace GenericESP32Firmware
         lines.push_back(battery.usb ? "Voeding: ja" : "Voeding: nee");
         if (!battery.usb && battery.hours >= 0)
             lines.push_back("Nog: " + BatteryMonitor::HoursText(battery.hours));
+        auto bbase = M5CoreInkSpecific::BatteryBaseDriver::GetStatus();
+        if (bbase.present)
+        {
+            if (bbase.cells_V >= 0)
+            {
+                std::snprintf(text, sizeof(text), "Cellen: %.2f V", bbase.cells_V);
+                lines.push_back(comma(text));
+            }
+            if (bbase.charging)
+                lines.push_back("Laadt: " + std::to_string(static_cast<int>(bbase.charge_A * 1000 + 0.5)) + " mA");
+            else
+                lines.push_back(bbase.action == BatteryBase::Action::Inhibit ? "Laadt: nee (USB)" : "Laadt: nee");
+            lines.push_back("Laadbeurten: " + std::to_string(bbase.starts));
+        }
+        lines.push_back(M5CoreInkSpecific::GetBatteryBeep() ? "Piep bij bijna leeg: aan" : "Piep bij bijna leeg: uit");
+        if (M5StackCoreInk::PowerOffFailures() > 0)
+        {
+            lines.push_back("Uitzetten mislukt: " + std::to_string(M5StackCoreInk::PowerOffFailures()) + "x");
+            auto diagnostics = M5StackCoreInk::LastPowerOffDiagnostics();
+            std::snprintf(text, sizeof(text), "RTC 0x%02X INT %s%s", diagnostics.rtcStatus2,
+                          diagnostics.rtcIntActive ? "aan" : "uit", diagnostics.buttonPressed ? " knop" : "");
+            lines.push_back(text);
+            std::snprintf(text, sizeof(text), "Alarm over: %li s", static_cast<long>(diagnostics.alarmIn_s));
+            lines.push_back(text);
+        }
         return lines;
     }
 
@@ -1621,6 +1662,10 @@ namespace GenericESP32Firmware
                 status.battery = battery.usb ? 5 : battery.bars;
             if (battery.level == BatteryMonitor::Level::Critical)
             {
+                // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep
+                // in a living room at night does more harm than an empty battery.
+                if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
+                    Buzzer::Buzz(150, 3);
                 s_screen.DisplayMessage("Batterij bijna leeg",
                                         {"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
                                         "lading " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");

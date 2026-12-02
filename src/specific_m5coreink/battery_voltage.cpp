@@ -1,4 +1,6 @@
 #include <specific_m5coreink/battery_voltage.hpp>
+#include <specific_m5coreink/battery_base.hpp>
+#include <specific_m5coreink/rtc.h>
 
 #include <ctime>
 #include <mutex>
@@ -15,7 +17,7 @@
 
 constexpr const char *BATTERY_MEASUREMENT_PROPERTY_NAME = "battery_voltage__V";
 constexpr const char *BATTERY_SOC_PROPERTY_NAME = "battery_soc__0";		 // 0..1, like rel_humidity__0
-constexpr const char *BATTERY_RUNTIME_PROPERTY_NAME = "battery_runtime__h"; // only on battery
+constexpr const char *BATTERY_REMAINING_PROPERTY_NAME = "battery_remaining__h"; // only on battery (was battery_runtime__h)
 
 namespace M5CoreInkSpecific
 {
@@ -23,7 +25,11 @@ namespace M5CoreInkSpecific
     {
         constexpr const char *TAG = "Battery";
         constexpr const char *NVS_NAMESPACE = "twomes_storage";
-        constexpr const char *NVS_KEY = "battery"; // BatteryMonitor::Serialize; written rarely (see Update)
+        // BatteryMonitor::Serialize; written rarely (see Update). "battery3": the states of earlier models ("battery":
+        // 18 J/h; "battery2": 490 J/h and the table of a device that did not switch off) are not carried over, their
+        // learning points and factors would be wrong for the Brains4Buildings model.
+        constexpr const char *NVS_KEY = "battery3";
+        constexpr const char *NVS_KEY_BEEP = "battery_beep"; // "1": beep when nearly empty
         constexpr int64_t BOOT_READING_VALID_US = 120 * 1000000LL;
 
         static bool s_initialized = false;
@@ -36,6 +42,10 @@ namespace M5CoreInkSpecific
         BatteryMonitor::Reading s_reading;
         bool s_haveReading = false;
         int64_t s_bootReadingUs = -1; // esp_timer time of the reading at boot; -1: none
+        bool s_beepPending = false;   // became Critical; TakeBatteryBeep clears it
+        bool s_knownOnBattery = false; // this boot: the RTC alarm switched the device on (so it was off, on battery)
+        bool s_externalPower = false;  // a power-off did not happen: USB holds the power on (until the next start)
+        bool s_bbaseCharging = false;  // this boot: a BatteryBASE charges the LiPo (its voltage is not a resting one)
 
         auto secureUploadQueue = SecureUpload::Queue::GetInstance();
 
@@ -53,7 +63,7 @@ namespace M5CoreInkSpecific
             // Add formatters for the battery properties.
             Measurements::Measurement::AddFormatter(BATTERY_MEASUREMENT_PROPERTY_NAME, "%.2f");
             Measurements::Measurement::AddFormatter(BATTERY_SOC_PROPERTY_NAME, "%.2f");
-            Measurements::Measurement::AddFormatter(BATTERY_RUNTIME_PROPERTY_NAME, "%.1f");
+            Measurements::Measurement::AddFormatter(BATTERY_REMAINING_PROPERTY_NAME, "%.1f");
 
             s_initialized = true;
         }
@@ -81,17 +91,23 @@ namespace M5CoreInkSpecific
                 s_stateLoaded = true;
             }
 
+            const BatteryMonitor::Level before = s_state.level;
             time_t now = time(nullptr);
             bool dirty = false;
             if (now < 1704067200) // before 2024: the clock is not set yet, so do not learn (or store) anything
             {
                 BatteryMonitor::State copy = s_state;
-                s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty);
+                s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty, s_knownOnBattery,
+                                                   s_externalPower || s_bbaseCharging);
                 dirty = false;
             }
             else
-                s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty);
+                s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty, s_knownOnBattery,
+                                                   s_externalPower || s_bbaseCharging);
             s_haveReading = true;
+            if (s_reading.level == BatteryMonitor::Level::Critical && before != BatteryMonitor::Level::Critical &&
+                before != BatteryMonitor::Level::Empty)
+                s_beepPending = true;
 
             if (dirty)
             {
@@ -107,9 +123,44 @@ namespace M5CoreInkSpecific
     void BatteryAtBoot()
     {
         float voltage = ReadVoltage();
+
+        // BatteryBASE (if any) on the RTC's I²C bus; rtc_initialize() runs before this.
+        bool bbase = BatteryBaseDriver::Probe();
+        bool bbaseCharging = bbase && BatteryBaseDriver::GetStatus().charging;
+
+        bool usb = false;
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            s_knownOnBattery = rtc_woken_by_alarm();
+            s_bbaseCharging = bbaseCharging;
+            UpdateLocked(voltage);
+            s_bootReadingUs = esp_timer_get_time();
+            usb = s_reading.usb && !bbaseCharging; // while the BatteryBASE charges, the voltage cannot tell USB
+        }
+        if (bbase)
+            BatteryBaseDriver::Act(voltage, usb);
+    }
+
+    void SetExternalPower()
+    {
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            if (!s_externalPower)
+            {
+                ESP_LOGI(TAG, "Still on after switching off: external power (USB).");
+                s_externalPower = true;
+                s_knownOnBattery = false;
+                if (s_haveReading)
+                    UpdateLocked(s_reading.voltage); // no hours left on USB, learning restarts
+            }
+        }
+        BatteryBaseDriver::Inhibit();
+    }
+
+    bool ExternalPower()
+    {
         std::lock_guard<std::mutex> lock(s_mutex);
-        UpdateLocked(voltage);
-        s_bootReadingUs = esp_timer_get_time();
+        return s_externalPower;
     }
 
     bool GetBatteryReading(BatteryMonitor::Reading &reading)
@@ -126,6 +177,30 @@ namespace M5CoreInkSpecific
         std::lock_guard<std::mutex> lock(s_mutex);
         if (joulesPerHour > 0)
             s_model.perHour_J = joulesPerHour;
+    }
+
+    bool GetBatteryBeep()
+    {
+        std::string text;
+        return NVS::Get(NVS_NAMESPACE, NVS_KEY_BEEP, text) == ESP_OK && text == "1";
+    }
+
+    void SetBatteryBeep(bool on)
+    {
+        auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_BEEP, std::string(on ? "1" : "0"));
+        if (err != ESP_OK)
+            ESP_LOGW(TAG, "Could not store the beep setting: %s", esp_err_to_name(err));
+    }
+
+    bool TakeBatteryBeep()
+    {
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            if (!s_beepPending)
+                return false;
+            s_beepPending = false;
+        }
+        return GetBatteryBeep();
     }
 
     void BatteryVoltageTask(void *taskInfo)
@@ -152,8 +227,10 @@ namespace M5CoreInkSpecific
 
         if (!reading.usb && reading.hours >= 0)
         {
-            Measurements::Measurement runtimeMeasurement(BATTERY_RUNTIME_PROPERTY_NAME, static_cast<float>(reading.hours));
-            secureUploadQueue.AddMeasurement(runtimeMeasurement);
+            Measurements::Measurement remainingMeasurement(BATTERY_REMAINING_PROPERTY_NAME, static_cast<float>(reading.hours));
+            secureUploadQueue.AddMeasurement(remainingMeasurement);
         }
+
+        BatteryBaseDriver::AddMeasurements();
     }
 } // namespace M5CoreInkSpecific

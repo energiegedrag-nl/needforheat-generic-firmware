@@ -23,6 +23,12 @@ Different Twomes measurement devices may have various features in common, includ
 |--------|--------------------|------|--------|-------------------|----------------------------------------|
 | [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `heartbeat` |   | %d     | 0:10:00           | Incrementing counter indicating the device is working                       |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_voltage__V` | V  | %.2f   | 0:10:00           | Measures the battery voltage                      |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_soc__0` | [-]  | %.2f   | 0:10:00           | M5Stack CoreInk: estimated state of charge (0..1) from the resting voltage at boot |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_remaining__h` | h  | %.1f   | 0:10:00           | M5Stack CoreInk, only on battery: estimated hours left (was `battery_runtime__h` up to v3.5.0-rc.4) |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `power_off_failures` | [-]  | %d   | 0:10:00           | M5Stack CoreInk, only when non-zero: rounds since the start in which the RTC INT output or the power button kept the device on; with `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) ADS1115  | `bbase_cells__V` | V  | %.3f   | 0:10:00           | If a BatteryBASE is present: voltage of the three AAA cells in series |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) ADS1115  | `bbase_charge__A` | A  | %.4f   | 0:10:00           | If a BatteryBASE is present: current charging the CoreInk's LiPo (0: not charging) |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_starts` | [-]  | %d   | 0:10:00           | If a BatteryBASE is present: charges started by the firmware (kept in NVS) |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32) Bluetooth  | `occupancy__p`         | [-]   | %u   | 0:10:00           | If enabled; number of smartphones responding to Bluetooth name request                        |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32) Bluetooth  | `onboarded__p`         | [-]   | %u   | 0:10:00           | If enabled; number of smartphones that were onboarded and that are regularly sent Bluetooth name requests                        |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32) device clock  | *`timestamp`* | [Unix time](https://en.wikipedia.org/wiki/Unix_time)   | %d   | 0:10:00           | Each measurement is timestamped |

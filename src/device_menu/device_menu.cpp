@@ -18,6 +18,8 @@
 #include <util/timer.hpp>
 
 #ifdef M5STACK_COREINK
+#include <specific_m5coreink/battery_voltage.hpp>
+
 namespace DeviceMenu
 {
     namespace
@@ -214,6 +216,19 @@ namespace DeviceMenu
                                  { OpenPage("Status", StatusPage()); }});
             s_entries.push_back({"Batterij", []
                                  { OpenPage("Batterij", GenericESP32Firmware::MenuBatteryLines()); }});
+            s_entries.push_back({"Batterijpiep", []
+                                 {
+                                     bool on = M5CoreInkSpecific::GetBatteryBeep();
+                                     Confirm(on ? "Piep uitzetten?" : "Piep als batterij leeg raakt?",
+                                             on ? "Ja, piep uit" : "Ja, piep aan",
+                                             [on]
+                                             {
+                                                 M5CoreInkSpecific::SetBatteryBeep(!on);
+                                                 if (!on)
+                                                     Buzzer::Buzz(150); // so you know what it sounds like
+                                                 OpenPage("Batterij", GenericESP32Firmware::MenuBatteryLines());
+                                             });
+                                 }});
             s_entries.push_back({"Nu meten", RunNow});
             s_entries.push_back({"Scherm verversen", []
                                  { Leave(true); }});
