@@ -17,6 +17,8 @@ namespace RoundTrace
         constexpr const char *NVS_KEY = "rnd_stage";
         // A little longer than the scheduler's own task timeout (10 min), which names the task that hangs.
         constexpr uint32_t ROUND_WATCHDOG_S = 11 * 60;
+        // Setting the alarm, putting the screen to sleep and cutting the power take a few seconds.
+        constexpr uint32_t POWER_OFF_WATCHDOG_S = 2 * 60;
 
         int32_t s_previous = None;
         int32_t s_current = None;
@@ -58,7 +60,9 @@ namespace RoundTrace
     {
         if (stage == TasksStarted)
             ArmWatchdog(ROUND_WATCHDOG_S);
-        else if (stage == RoundEnded)
+        else if (stage == PoweringOff)
+            ArmWatchdog(POWER_OFF_WATCHDOG_S);
+        else if (stage == RoundEnded || stage == ExternalPower)
             StopWatchdog();
         if (stage == s_current)
             return;
@@ -91,6 +95,7 @@ namespace RoundTrace
 
     bool PreviousEndedEarly()
     {
-        return s_previous != None && s_previous != RoundEnded;
+        return s_previous != None && s_previous != RoundEnded && s_previous != PoweringOff &&
+               s_previous != ExternalPower;
     }
 } // namespace RoundTrace

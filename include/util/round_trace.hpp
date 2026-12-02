@@ -23,7 +23,9 @@ namespace RoundTrace
         TasksDone = 5,      // the upload task: all other tasks finished
         BluetoothDone = 6,  // the upload task: Bluetooth (presence detection) finished
         Uploaded = 7,       // the upload returned
-        RoundEnded = 8,     // all tasks finished: power off until the next round (or wait on USB)
+        RoundEnded = 8,     // all tasks finished: wait for the next round
+        PoweringOff = 9,    // CoreInk: alarm, screen and power switch for the power-off (watchdog armed)
+        ExternalPower = 10, // CoreInk: still running after the power-off (USB): waiting for the next round
         TaskTimeoutBase = 100,
         WatchdogBase = 200,
     };
@@ -31,7 +33,10 @@ namespace RoundTrace
     /** Read the previous start's last stage (once, at boot, after NVS::Initialize) and record Boot. */
     void Begin();
 
-    /** Record that this start reached a stage. TasksStarted arms the round watchdog, RoundEnded disarms it. */
+    /**
+     * Record that this start reached a stage. TasksStarted arms the round watchdog; RoundEnded and ExternalPower disarm
+     * it, PoweringOff arms it briefly (the power-off itself must not hang either).
+     */
     void Mark(int32_t stage);
 
     /**

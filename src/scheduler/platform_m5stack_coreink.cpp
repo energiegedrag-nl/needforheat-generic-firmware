@@ -19,6 +19,7 @@
 #include <specific_m5coreink/rtc.h>
 #include <util/screen.hpp>
 #include <scheduler.hpp>
+#include <util/round_trace.hpp>
 
 constexpr const char *TAG = "Scheduler";
 
@@ -133,6 +134,7 @@ namespace M5StackCoreInk
         {
             // Turn off the ESP32 and wake it up using the extenal RTC.
             ESP_LOGD(TAG, "Powering off for %li seconds", inactiveTime_s);
+            RoundTrace::Mark(RoundTrace::PoweringOff);
             rtc_set_alarm(nextTaskTime_s);
             vTaskDelay(Delay::MilliSeconds(250));
 
@@ -167,6 +169,8 @@ namespace M5StackCoreInk
                          diagnostics.rtcStatus2);
                 M5CoreInkSpecific::SetExternalPower();
             }
+
+            RoundTrace::Mark(RoundTrace::ExternalPower);
 
             // Delay until the next task time in case the device did not power off (on USB); "Nu meten" in the device
             // menu ends the wait early.
