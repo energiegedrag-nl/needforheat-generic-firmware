@@ -136,6 +136,22 @@ namespace M5StackCoreInk
             ESP_LOGD(TAG, "Powering off for %li seconds", inactiveTime_s);
             RoundTrace::Mark(RoundTrace::PoweringOff);
             rtc_set_alarm(nextTaskTime_s);
+
+            // Read the alarm back: switching off without a valid alarm means off until the power button. Retry once;
+            // still wrong is recorded (AlarmNotSet), so the next start reports it if the module ever comes back.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                int32_t alarmIn_s = rtc_alarm_in_seconds();
+                int32_t expected_s = static_cast<int32_t>(nextTaskTime_s - time(nullptr));
+                if (alarmIn_s >= 0 && alarmIn_s >= expected_s - 90 && alarmIn_s <= expected_s + 90)
+                    break;
+                ESP_LOGE(TAG, "RTC alarm in %li s, expected about %li s (attempt %d).", static_cast<long>(alarmIn_s),
+                         static_cast<long>(expected_s), attempt + 1);
+                if (attempt == 0)
+                    rtc_set_alarm(nextTaskTime_s);
+                else
+                    RoundTrace::Mark(RoundTrace::AlarmNotSet);
+            }
             vTaskDelay(Delay::MilliSeconds(250));
 
             // Let the screen finish its refresh and put the panel to sleep before the power is cut.

@@ -26,6 +26,7 @@ namespace RoundTrace
         RoundEnded = 8,     // all tasks finished: wait for the next round
         PoweringOff = 9,    // CoreInk: alarm, screen and power switch for the power-off (watchdog armed)
         ExternalPower = 10, // CoreInk: still running after the power-off (USB): waiting for the next round
+        AlarmNotSet = 11,   // CoreInk: the RTC alarm read back wrong twice before the power-off
         TaskTimeoutBase = 100,
         WatchdogBase = 200,
     };
