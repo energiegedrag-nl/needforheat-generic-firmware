@@ -181,6 +181,8 @@ namespace M5StackCoreInk
             }
             else
             {
+                // USB keeps it on: the serial log may have GPIO1 back (on battery it must stay low, see powerpin.c).
+                powerpin_restore_console();
                 ESP_LOGD(TAG, "Unable to shutdown because USB power is connected (RTC status2 0x%02x). Delaying instead.",
                          diagnostics.rtcStatus2);
                 M5CoreInkSpecific::SetExternalPower();
