@@ -6,7 +6,7 @@
 #include <esp_netif.h>
 #include <esp_event.h>
 #include <esp_wifi.h>
-#include <wifi_provisioning/manager.h>
+#include <network_provisioning/manager.h>
 #include <esp_sntp.h>
 #include <esp_app_desc.h>
 
@@ -47,7 +47,7 @@
 #include <ota_firmware_updater.hpp>
 
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
-#include <wifi_provisioning/scheme_ble.h>
+#include <network_provisioning/scheme_ble.h>
 #endif // CONFIG_EXAMPLE_PROV_TRANSPORT_BLE
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
@@ -405,40 +405,40 @@ namespace GenericESP32Firmware
                     break;
                 }
             }
-            else if (eventBase == WIFI_PROV_EVENT)
+            else if (eventBase == NETWORK_PROV_EVENT)
             {
                 switch (eventID)
                 {
-                case WIFI_PROV_START:
+                case NETWORK_PROV_START:
                     ESP_LOGD(TAG, "Provisioning started");
                     break;
-                case WIFI_PROV_CRED_RECV:
+                case NETWORK_PROV_WIFI_CRED_RECV:
                     ESP_LOGD(TAG, "Received Wi-Fi credentials");
 #ifdef M5STACK_COREINK
                     s_provisioningSsid = eventData ? std::string(reinterpret_cast<const char *>(static_cast<wifi_sta_config_t *>(eventData)->ssid)) : "";
                     ShowProvisioningProgress(0, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     break;
-                case WIFI_PROV_CRED_FAIL:
+                case NETWORK_PROV_WIFI_CRED_FAIL:
                     ESP_LOGE(TAG,
                              "Provisioning failed!\n\tReason : %s"
                              "\n\tRestarting in 5 seconds and try again...",
-                             (*(wifi_prov_sta_fail_reason_t *)eventData == WIFI_PROV_STA_AUTH_ERROR) ? "Wi-Fi station authentication failed" : "Wi-Fi access-point not found");
+                             (*(network_prov_wifi_sta_fail_reason_t *)eventData == NETWORK_PROV_WIFI_STA_AUTH_ERROR) ? "Wi-Fi station authentication failed" : "Wi-Fi access-point not found");
 #ifdef M5STACK_COREINK
                     ShowProvisioningProgress(1, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     vTaskDelay(Delay::Seconds(5));
                     ResetWireless();
                     break;
-                case WIFI_PROV_CRED_SUCCESS:
+                case NETWORK_PROV_WIFI_CRED_SUCCESS:
                     ESP_LOGD(TAG, "Provisioning successful");
 #ifdef M5STACK_COREINK
                     ShowProvisioningProgress(2, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     break;
-                case WIFI_PROV_END:
+                case NETWORK_PROV_END:
                     // De-initialize manager once provisioning is finished.
-                    wifi_prov_mgr_deinit();
+                    network_prov_mgr_deinit();
                     break;
                 default:
                     break;
@@ -658,8 +658,8 @@ namespace GenericESP32Firmware
             err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &WifiEventHandler, nullptr);
             if (Error::CheckAppendName(err, TAG, "An error occured when registering IP_EVENT handler"))
                 return err;
-            err = esp_event_handler_register(WIFI_PROV_EVENT, ESP_EVENT_ANY_ID, &WifiEventHandler, nullptr);
-            if (Error::CheckAppendName(err, TAG, "An error occured when registering WIFI_PROV_EVENT handler"))
+            err = esp_event_handler_register(NETWORK_PROV_EVENT, ESP_EVENT_ANY_ID, &WifiEventHandler, nullptr);
+            if (Error::CheckAppendName(err, TAG, "An error occured when registering NETWORK_PROV_EVENT handler"))
                 return err;
 
             // This function does not return an error.
@@ -725,17 +725,17 @@ namespace GenericESP32Firmware
         {
             ESP_LOGD(TAG, "Initializing provisioning.");
 
-            wifi_prov_mgr_config_t wifiProvConfig;
+            network_prov_mgr_config_t wifiProvConfig;
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
-            wifiProvConfig.scheme = wifi_prov_scheme_ble;
+            wifiProvConfig.scheme = network_prov_scheme_ble;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
-            wifiProvConfig.scheme = wifi_prov_scheme_softap;
+            wifiProvConfig.scheme = network_prov_scheme_softap;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
-            wifiProvConfig.scheme_event_handler = WIFI_PROV_EVENT_HANDLER_NONE;
-            wifiProvConfig.app_event_handler = WIFI_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.scheme_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.app_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
 
-            auto err = wifi_prov_mgr_init(wifiProvConfig);
+            auto err = network_prov_mgr_init(wifiProvConfig);
             if (Error::Check(err, TAG))
                 return err;
 
@@ -994,14 +994,14 @@ namespace GenericESP32Firmware
             // Prov manager was initialized in InitializeProvisioning().
 
             bool isProvisioned = false;
-            auto err = wifi_prov_mgr_is_provisioned(&isProvisioned);
+            auto err = network_prov_mgr_is_wifi_provisioned(&isProvisioned);
             if (Error::Check(err, TAG))
                 return err;
 
             if (isProvisioned)
             {
                 // Manager is no longer needed. De-initialize it.
-                wifi_prov_mgr_deinit();
+                network_prov_mgr_deinit();
 
                 ESP_LOGD(TAG, "Device is already provisioned.");
 
@@ -1018,7 +1018,7 @@ namespace GenericESP32Firmware
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
-            /* This step is only useful when scheme is wifi_prov_scheme_ble. This will
+            /* This step is only useful when scheme is network_prov_scheme_ble. This will
              * set a custom 128 bit UUID which will be included in the BLE advertisement
              * and will correspond to the primary GATT service that provides provisioning
              * endpoints as GATT characteristics. Each GATT characteristic will be
@@ -1032,23 +1032,23 @@ namespace GenericESP32Firmware
                                      0x3f, 0x6b, 0xf4, 0xbf,
                                      0xea, 0x4a, 0x82, 0x03,
                                      0x04, 0x90, 0x1a, 0x02};
-            err = wifi_prov_scheme_ble_set_service_uuid(serviceUUID);
+            err = network_prov_scheme_ble_set_service_uuid(serviceUUID);
             if (Error::Check(err, TAG))
                 return err;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_BLE
 
-            wifi_prov_security_t security = WIFI_PROV_SECURITY_1;
+            network_prov_security_t security = NETWORK_PROV_SECURITY_1;
             auto datStr = GetDat();
             auto serviceName = GetDeviceServiceName();
             // Extra endpoint for configuration from the app (which server to use); create before starting.
-            err = wifi_prov_mgr_endpoint_create(PROV_CONFIG_ENDPOINT);
+            err = network_prov_mgr_endpoint_create(PROV_CONFIG_ENDPOINT);
             Error::Check(err, TAG);
 
-            err = wifi_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
+            err = network_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
             if (Error::Check(err, TAG))
                 return err;
 
-            err = wifi_prov_mgr_endpoint_register(PROV_CONFIG_ENDPOINT, ProvConfigHandler, nullptr);
+            err = network_prov_mgr_endpoint_register(PROV_CONFIG_ENDPOINT, ProvConfigHandler, nullptr);
             Error::Check(err, TAG);
 
             // Wait until Wi-Fi connection is made.
