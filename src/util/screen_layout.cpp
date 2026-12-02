@@ -321,7 +321,7 @@ void ScreenLayout::Header(const std::string &left, const std::string &right, int
 	// The battery icon sits just left of the right text. When the date, a badge, the icon and the right text (device
 	// label) do not fit together, the right text is left out: it matters least.
 	int x = MARGIN + leftIndent;
-	int rightTextW = right.empty() ? 0 : std::min(m_canvas.textWidth(right.c_str()), W / 2);
+	int rightTextW = right.empty() ? 0 : std::min<int>(m_canvas.textWidth(right.c_str()), W / 2);
 	int iconNeeds = battery >= 0 ? ICON_W + GAP / 2 : 0;
 	bool showRight = !right.empty();
 	if (showRight && (battery >= 0 || !badge.empty()))
@@ -615,7 +615,7 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 				labelW = LabelWidth(label);
 			}
 			m_canvas.setFont(m_fonts.value);
-			need[i] = std::max(m_canvas.textWidth(status.tiles[i].second.c_str()), labelW) + inner;
+			need[i] = std::max<int>(m_canvas.textWidth(status.tiles[i].second.c_str()), labelW) + inner;
 			least[i] = labelW + inner;
 			needed += need[i];
 		}
