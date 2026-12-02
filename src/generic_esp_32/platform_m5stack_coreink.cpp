@@ -38,7 +38,7 @@ namespace M5StackCoreInk
         gpio_config_t gpioConfigPwrOff = {};
         gpioConfigPwrOff.intr_type = GPIO_INTR_NEGEDGE;
         gpioConfigPwrOff.mode = GPIO_MODE_INPUT;
-        gpioConfigPwrOff.pin_bit_mask = 1 << BUTTON_ON_OFF;
+        gpioConfigPwrOff.pin_bit_mask = 1ULL << BUTTON_ON_OFF;
         gpioConfigPwrOff.pull_down_en = GPIO_PULLDOWN_DISABLE;
         gpioConfigPwrOff.pull_up_en = GPIO_PULLUP_ENABLE;
         err = gpio_config(&gpioConfigPwrOff);
