@@ -53,8 +53,10 @@
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
 #include <control_panel.hpp>
-#include <device_menu.hpp>
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
+#if defined(CONFIG_TWOMES_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
+#include <device_menu.hpp> // the CoreInk dial menu, also without presence detection (P1 firmware)
+#endif
 
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
