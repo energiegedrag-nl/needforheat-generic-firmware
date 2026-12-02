@@ -33,3 +33,6 @@ CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
 
 # Debug logging for the test project.
 CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
+
+# Provisioning: the app uses protocomm security 1 (security 2 is the default from ESP-IDF 6; switch with the app).
+CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1=y

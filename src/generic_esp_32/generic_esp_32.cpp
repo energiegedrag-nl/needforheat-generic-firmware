@@ -9,6 +9,7 @@
 #include <network_provisioning/manager.h>
 #include <esp_sntp.h>
 #include <esp_app_desc.h>
+#include <esp_rom_crc.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
@@ -483,7 +484,7 @@ namespace GenericESP32Firmware
 #ifdef CONFIG_NFH_QR_V1_JSON
             return Format::String(QR_CODE_PAYLOAD_TEMPLATE, GetDeviceServiceName().c_str(), pop.c_str());
 #else
-            uint16_t deviceTypeHash = ~crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
+            uint16_t deviceTypeHash = ~esp_rom_crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
             uint8_t mac[6] = {};
             esp_wifi_get_mac(WIFI_IF_STA, mac);
             return ProvisioningCode::Make(deviceTypeHash, &mac[3], std::strtoull(pop.c_str(), nullptr, 10));
@@ -868,7 +869,7 @@ namespace GenericESP32Firmware
                 uint32_t fails = 0;
                 NVS::Get(NVS_NAMESPACE, "wifi_fail", fails);
                 fails++;
-                uint32_t skip = std::min((1u << std::min<uint32_t>(fails - 1, 5)) - 1, BATTERY_MAX_SKIP_ROUNDS);
+                uint32_t skip = std::min<uint32_t>((1u << std::min<uint32_t>(fails - 1, 5)) - 1, BATTERY_MAX_SKIP_ROUNDS);
                 NVS::Set(NVS_NAMESPACE, "wifi_fail", fails);
                 NVS::Set(NVS_NAMESPACE, "wifi_skip", skip);
                 s_skipWifiThisRound = true; // no more searching in this round (the upload would try again)
@@ -1353,7 +1354,7 @@ namespace GenericESP32Firmware
 
     std::string GetDeviceServiceName()
     {
-        uint16_t deviceTypeHash = ~crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
+        uint16_t deviceTypeHash = ~esp_rom_crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
 
         uint8_t eth_mac[6];
         auto err = esp_wifi_get_mac(WIFI_IF_STA, eth_mac);
