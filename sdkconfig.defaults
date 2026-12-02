@@ -1,12 +1,14 @@
 # Only the options we set ourselves (ESP-IDF 6.x names); the rest stays at the ESP-IDF default.
 # The generated sdkconfig.<env> files are not kept in git: they are not portable across ESP-IDF versions.
 
-# Flash and partitions: identical to the devices in the field (IDF 4.2 bootloader, OTA cannot change these).
+# Flash and partitions: ESP-IDF 6 layout (see partitions.csv). Devices move from IDF 4.2 to 6 over USB, not OTA.
+# The table at 0xF000 leaves 56 KB for the bootloader, enough for Secure Boot v2 and flash encryption; both stay OFF
+# here (they burn eFuses, irreversibly). To turn them on see sdkconfig.secure.example.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-CONFIG_PARTITION_TABLE_OFFSET=0x18000
+CONFIG_PARTITION_TABLE_OFFSET=0xF000
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y
 

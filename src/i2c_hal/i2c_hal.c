@@ -99,6 +99,9 @@ int32_t i2c_hal_write(void *handle, uint8_t address, uint8_t reg, const uint8_t 
 // kept for the signature (the SCD41 does not need a repeated start).
 esp_err_t twomes_i2c_write(uint8_t address, uint8_t *buffer, uint8_t len, bool sendStop) {
     (void)sendStop;
+    // A write of 0 bytes is the classic "is anyone at this address" probe; the new driver wants i2c_master_probe().
+    if (len == 0)
+        return i2c_hal_probe(address) ? ESP_OK : ESP_ERR_NOT_FOUND;
     i2c_master_dev_handle_t dev = device(address);
     if (dev == NULL)
         return ESP_FAIL;
