@@ -13,7 +13,7 @@ namespace Buttons
     namespace
     {
         // Event queue used by the ISR and handler task.
-        static xQueueHandle s_gpioEventQueue;
+        static QueueHandle_t s_gpioEventQueue;
 
         // Vector to keep track of all buttons.
         static std::vector<std::shared_ptr<Button>> s_buttons;

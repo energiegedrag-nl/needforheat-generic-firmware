@@ -40,6 +40,8 @@ namespace HTTPUtil
             case HTTP_EVENT_DISCONNECTED:
                 ESP_LOGD(TAG, "HTTP_EVENT_DISCONNECTED");
                 break;
+            default: // ESP-IDF 5+: also ON_HEADERS_COMPLETE, ON_STATUS_CODE, REDIRECT
+                break;
             }
             return ESP_OK;
         }
