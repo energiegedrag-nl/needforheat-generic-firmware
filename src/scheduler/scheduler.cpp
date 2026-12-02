@@ -184,6 +184,12 @@ namespace Scheduler
 				ESP_LOGD(TAG, "Starting scheduler.");
 				// "Nu meten" from the device menu: this round runs every task, whatever the interval.
 				const bool runAllNow = runImmediately || s_runNowRequested.exchange(false);
+				// This round serves the request: drop its signal too. Left behind, it ended the next wait at once, so a
+				// start by hand (flash, reset, power button) tried to switch off twice within a second; on the CoreInk
+				// the second attempt could see the power button low and keep the module on until the next round
+				// (2-12-2026, rc.5 at 17:27).
+				if (runAllNow)
+					xSemaphoreTake(s_runNowSignal, 0);
 
 				// Reset started task bits and count.
 				s_startedTaskBits = 0;
