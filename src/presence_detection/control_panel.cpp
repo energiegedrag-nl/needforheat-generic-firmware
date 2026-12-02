@@ -353,7 +353,7 @@ namespace ControlPanel
         gpio_config_t leftButton = {};
         leftButton.intr_type = GPIO_INTR_NEGEDGE;
         leftButton.mode = GPIO_MODE_INPUT;
-        leftButton.pin_bit_mask = GPIO_SEL_37;
+        leftButton.pin_bit_mask = (1ULL << GPIO_NUM_37);
         leftButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
         leftButton.pull_up_en = GPIO_PULLUP_ENABLE;
         auto err = gpio_config(&leftButton);
@@ -362,7 +362,7 @@ namespace ControlPanel
         gpio_config_t pressButton = {};
         pressButton.intr_type = GPIO_INTR_NEGEDGE;
         pressButton.mode = GPIO_MODE_INPUT;
-        pressButton.pin_bit_mask = GPIO_SEL_38;
+        pressButton.pin_bit_mask = (1ULL << GPIO_NUM_38);
         pressButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
         pressButton.pull_up_en = GPIO_PULLUP_ENABLE;
         err = gpio_config(&pressButton);
@@ -371,7 +371,7 @@ namespace ControlPanel
         gpio_config_t rightButton = {};
         rightButton.intr_type = GPIO_INTR_NEGEDGE;
         rightButton.mode = GPIO_MODE_INPUT;
-        rightButton.pin_bit_mask = GPIO_SEL_39;
+        rightButton.pin_bit_mask = (1ULL << GPIO_NUM_39);
         rightButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
         rightButton.pull_up_en = GPIO_PULLUP_ENABLE;
         err = gpio_config(&rightButton);

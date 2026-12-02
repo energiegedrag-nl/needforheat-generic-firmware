@@ -9,7 +9,7 @@
 void powerpin_set() {
     // setup power pin
     gpio_config_t config = {
-        .pin_bit_mask = GPIO_SEL_12,
+        .pin_bit_mask = (1ULL << GPIO_NUM_12),
         .mode = GPIO_MODE_OUTPUT
     };
     gpio_config(&config);
@@ -27,7 +27,7 @@ void powerpin_set() {
 // the UART so the serial log keeps working.
 void powerpin_reset() {
     gpio_config_t config = {
-        .pin_bit_mask = GPIO_SEL_1,
+        .pin_bit_mask = (1ULL << GPIO_NUM_1),
         .mode = GPIO_MODE_OUTPUT
     };
     gpio_config(&config);
