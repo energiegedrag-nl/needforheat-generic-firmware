@@ -21,6 +21,7 @@
 #include <esp_log.h>
 #include <esp_http_client.h>
 #include <esp_ota_ops.h>
+#include <esp_app_desc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -88,7 +89,7 @@ namespace OTAFirmwareUpdater
 
             ESP_LOGI(TAG, "Latest release on GitHub: %s", tagName.c_str());
 
-            auto currentDescription = esp_ota_get_app_description();
+            auto currentDescription = esp_app_get_description();
 
             SemanticVersion currentVersion(currentDescription->version);
             SemanticVersion foundVersion(tagName);
@@ -114,7 +115,9 @@ namespace OTAFirmwareUpdater
             config.buffer_size_tx = 1024;
             config.is_async = false;
 
-            err = esp_https_ota(&config);
+            esp_https_ota_config_t otaConfig{};
+            otaConfig.http_config = &config;
+            err = esp_https_ota(&otaConfig);
             if (Error::CheckAppendName(err, TAG, "An error occured while performing HTTP OTA-update"))
                 return;
 
@@ -229,7 +232,7 @@ namespace OTAFirmwareUpdater
                 return;
 
             SemanticVersion storedNew(storedNewFirmware);
-            std::string currentVersionString = esp_ota_get_app_description()->version;
+            std::string currentVersionString = esp_app_get_description()->version;
             SemanticVersion currentVersion(currentVersionString);
 
             if (storedNew > currentVersion) // Installation of newer version was attempted, but failed.
@@ -249,7 +252,7 @@ namespace OTAFirmwareUpdater
 
         ESP_LOGD(TAG, "OTA partition is pending verification.");
 
-        auto appDescription = esp_ota_get_app_description();
+        auto appDescription = esp_app_get_description();
         LogFirmwareToBackend("booted_fw", appDescription->version);
 
         // TODO: Other checks can be added here, but if this function is called after any other tasks have started,

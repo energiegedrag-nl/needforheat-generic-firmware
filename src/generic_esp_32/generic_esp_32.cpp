@@ -8,7 +8,7 @@
 #include <esp_wifi.h>
 #include <wifi_provisioning/manager.h>
 #include <esp_sntp.h>
-#include <esp32/rom/crc.h>
+#include <esp_app_desc.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
@@ -801,7 +801,7 @@ namespace GenericESP32Firmware
             InitializeTimeSync();
 
             // Log the booted firmware version to the backend.
-            auto appDescription = esp_ota_get_app_description();
+            auto appDescription = esp_app_get_description();
             OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", appDescription->version);
 
             ESP_LOGD(TAG, "Sending a heartbeat once.");
@@ -880,7 +880,7 @@ namespace GenericESP32Firmware
         void ShowProvisioningQR()
         {
             s_screen.DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
-                                           esp_ota_get_app_description()->version);
+                                           esp_app_get_description()->version);
         }
 
         void PreActionTask(void *)
@@ -1260,7 +1260,7 @@ namespace GenericESP32Firmware
 
         s_deviceTypeName = deviceTypeName;
 
-        ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_ota_get_app_description()->version);
+        ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
 
         NVS::Initialize();
 
@@ -1339,7 +1339,7 @@ namespace GenericESP32Firmware
         // screen showed the running one. Devices without the key report once.
         {
             std::string reported;
-            std::string running = esp_ota_get_app_description()->version;
+            std::string running = esp_app_get_description()->version;
             if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != running)
             {
                 ESP_LOGI(TAG, "Reporting booted_fw %s (last reported: %s).", running.c_str(),
@@ -1369,18 +1369,18 @@ namespace GenericESP32Firmware
         auto now = time(nullptr);
         ESP_LOGD(TAG, "Time before synchronization: %s", ctime(&now));
 
-        if (sntp_enabled())
+        if (esp_sntp_enabled())
             return;
 
         ESP_LOGD(TAG, "Initializing SNTP.");
 
-        sntp_setoperatingmode(SNTP_OPMODE_POLL);
-        sntp_setservername(0, "pool.ntp.org");
+        esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+        esp_sntp_setservername(0, "pool.ntp.org");
         sntp_set_time_sync_notification_cb(TimeSyncNotificationCallback);
 #ifdef CONFIG_SNTP_TIME_SYNC_METHOD_SMOOTH
         sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
 #endif
-        sntp_init();
+        esp_sntp_init();
 
         for (int tries = 1; tries <= NTP_MAX_SYNC_TRIES; tries++)
         {
@@ -1513,7 +1513,7 @@ namespace GenericESP32Firmware
         std::vector<std::string> lines;
         lines.push_back(GetDeviceServiceName());
         // Compact like the header: "v1.2.0-rc.16" -> "1.2.0r16".
-        std::string version = esp_ota_get_app_description()->version;
+        std::string version = esp_app_get_description()->version;
         if (!version.empty() && version[0] == 'v')
             version.erase(0, 1);
         auto rc = version.find("-rc.");
