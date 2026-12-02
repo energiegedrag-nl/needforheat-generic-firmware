@@ -13,6 +13,7 @@
 #include <atomic>
 
 #include <util/delay.hpp>
+#include <util/round_trace.hpp>
 
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
@@ -92,9 +93,15 @@ namespace Scheduler
 			auto bits = xEventGroupWaitBits(s_tasksEventGroup, s_startedTaskBits, pdTRUE, pdTRUE, Delay::Seconds(TASKS_TIMEOUT_S));
 			if ((bits & s_startedTaskBits) != s_startedTaskBits)
 			{
+				bool traced = false;
 				for (const auto &task : s_tasks)
 					if ((s_startedTaskBits & (1 << task.id)) && !(bits & (1 << task.id)))
+					{
 						ESP_LOGE(TAG, "Task \"%s\" did not finish within %d s.", task.name.c_str(), TASKS_TIMEOUT_S);
+						if (!traced)
+							RoundTrace::Mark(RoundTrace::TaskTimeoutBase + task.id); // reported at the next start
+						traced = true;
+					}
 				ESP_LOGE(TAG, "Restarting to recover from a task that hangs.");
 				fflush(stdout);
 				esp_restart();
@@ -150,6 +157,7 @@ namespace Scheduler
 		{
 			// Give other tasks the possibility to run.
 			vTaskDelay(Delay::Seconds(1));
+			RoundTrace::Mark(RoundTrace::RoundEnded);
 
 			// Calculate next measurement time.
 			time_t nextTaskTime_s = CalculateNextTaskTime();
@@ -219,6 +227,7 @@ namespace Scheduler
 					WaitUntilNextTaskTime();
 					continue;
 				}
+				RoundTrace::Mark(RoundTrace::TasksStarted);
 
 				// Wait for all the bits to be set,
 				// which means all tasks are done.

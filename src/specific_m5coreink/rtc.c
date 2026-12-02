@@ -115,6 +115,13 @@ void rtc_set_alarm(time_t alarm_time) {
   bm8563_ioctl(&bm8563, BM8563_ALARM_SET, &rtc_time);
 }
 
+void rtc_disable_alarm() {
+  uint8_t reg;
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_READ, &reg);
+  reg &= ~(BM8563_AF | BM8563_TF | BM8563_AIE);
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_WRITE, &reg);
+}
+
 // get the time that the RTC alarm was set to
 time_t rtc_get_alarm() {
   struct tm rtc_time;

@@ -4,6 +4,7 @@
 #include <measurements.hpp>
 #include <secure_upload.hpp>
 #include <generic_esp_32.hpp>
+#include <util/round_trace.hpp>
 
 #ifdef M5STACK_COREINK
 #include <specific_m5coreink/battery_voltage.hpp>
@@ -34,12 +35,15 @@ namespace GenericTasks
 		// Calling WaitforOtherTasks will block this task
 		// until the other tasks have finished.
 		Scheduler::WaitForOtherTasks(taskInfo);
+		RoundTrace::Mark(RoundTrace::TasksDone);
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
 		PresenceDetection::WaitIfBluetoothActive();
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
+		RoundTrace::Mark(RoundTrace::BluetoothDone);
 
 		secureUploadQueue.Upload();
+		RoundTrace::Mark(RoundTrace::Uploaded);
 
 #ifdef M5STACK_COREINK
 		// The overview was drawn at the measurement, before this upload ("7 niet verstuurd"): show the result.
@@ -57,6 +61,15 @@ namespace GenericTasks
 
 		Measurements::Measurement measurement("heartbeat", heartbeatCounter);
 		secureUploadQueue.AddMeasurement(measurement);
+
+		// Diagnostics: the previous start did not end its round (hang, crash, task timeout; see RoundTrace::Stage).
+		// Once per start, with the first heartbeat.
+		if (heartbeatCounter == 1 && RoundTrace::PreviousEndedEarly())
+		{
+			Measurements::Measurement::AddFormatter("prev_round_stage", "%d");
+			Measurements::Measurement previous("prev_round_stage", static_cast<int>(RoundTrace::Previous()));
+			secureUploadQueue.AddMeasurement(previous);
+		}
 
 #ifdef M5STACK_COREINK
 		// Diagnostics: on battery the device should switch off between rounds (then the heartbeat restarts at 1 every
