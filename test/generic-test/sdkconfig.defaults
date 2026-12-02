@@ -37,8 +37,9 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
 CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
 
-# Debug logging for the test project.
-CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
+# Logging at INFO like the device firmware (DEBUG puts every ESP_LOGD string of ESP-IDF in the image and no longer
+# fits the 1.875 MB slot on the CoreInk). For a debug build set CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y locally.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 
 # Provisioning: the app uses protocomm security 1 (security 2 is the default from ESP-IDF 6; switch with the app).
 CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1=y
