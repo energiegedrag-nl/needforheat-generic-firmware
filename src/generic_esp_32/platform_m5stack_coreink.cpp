@@ -16,7 +16,7 @@ namespace M5StackCoreInk
         gpio_config_t gpioConfigIn = {};
         gpioConfigIn.intr_type = GPIO_INTR_NEGEDGE;
         gpioConfigIn.mode = GPIO_MODE_INPUT;
-        gpioConfigIn.pin_bit_mask = 1 << BUTTON_WIFI_RESET;
+        gpioConfigIn.pin_bit_mask = 1ULL << BUTTON_WIFI_RESET;
         gpioConfigIn.pull_down_en = GPIO_PULLDOWN_DISABLE;
         gpioConfigIn.pull_up_en = GPIO_PULLUP_ENABLE;
         auto err = gpio_config(&gpioConfigIn);
@@ -27,7 +27,7 @@ namespace M5StackCoreInk
         gpio_config_t gpioConfigOut = {};
         gpioConfigOut.intr_type = GPIO_INTR_DISABLE;
         gpioConfigOut.mode = GPIO_MODE_OUTPUT;
-        gpioConfigOut.pin_bit_mask = 1 << LED_WIFI_RESET;
+        gpioConfigOut.pin_bit_mask = 1ULL << LED_WIFI_RESET;
         err = gpio_config(&gpioConfigOut);
         if (err != ESP_OK)
             return err;
@@ -38,7 +38,7 @@ namespace M5StackCoreInk
         gpio_config_t gpioConfigPwrOff = {};
         gpioConfigPwrOff.intr_type = GPIO_INTR_NEGEDGE;
         gpioConfigPwrOff.mode = GPIO_MODE_INPUT;
-        gpioConfigPwrOff.pin_bit_mask = 1 << BUTTON_ON_OFF;
+        gpioConfigPwrOff.pin_bit_mask = 1ULL << BUTTON_ON_OFF;
         gpioConfigPwrOff.pull_down_en = GPIO_PULLDOWN_DISABLE;
         gpioConfigPwrOff.pull_up_en = GPIO_PULLUP_ENABLE;
         err = gpio_config(&gpioConfigPwrOff);

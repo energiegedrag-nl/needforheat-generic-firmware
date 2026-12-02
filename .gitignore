@@ -9,3 +9,6 @@ secure_boot_signing_key.pem
 settings.json
 extensions.json
 .vscode/extensions.json
+sdkconfig.*
+!sdkconfig.defaults*
+!sdkconfig.secure.example

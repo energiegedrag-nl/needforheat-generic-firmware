@@ -6,8 +6,7 @@
 #include <mutex>
 #include <string>
 
-#include <driver/adc.h>
-#include <esp_adc_cal.h>
+#include <adc1_shared.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 
@@ -33,7 +32,7 @@ namespace M5CoreInkSpecific
         constexpr int64_t BOOT_READING_VALID_US = 120 * 1000000LL;
 
         static bool s_initialized = false;
-        static esp_adc_cal_characteristics_t s_adcChars;
+        static adc_oneshot_unit_handle_t s_adcUnit = nullptr;
 
         std::mutex s_mutex;
         BatteryMonitor::Model s_model;
@@ -54,11 +53,17 @@ namespace M5CoreInkSpecific
             if (s_initialized)
                 return;
 
-            // Setup ADC1 channel 7 (gpio35).
-            adc1_config_channel_atten(ADC1_CHANNEL_7, ADC_ATTEN_11db);
-
-            // Calculate characteristic of adc1.
-            esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 3600, &s_adcChars);
+            // ADC1 channel 7 (GPIO35), 12 dB attenuation (up to about 3.1 V), 12 bits. ADC1 is shared with the device
+            // firmware (adc1_shared.h); eFuse calibration as the legacy esp_adc_cal did: check the voltage against a
+            // multimeter after the upgrade (the OCV table depends on it).
+            s_adcUnit = adc1_shared_unit();
+            if (s_adcUnit != nullptr)
+            {
+                adc_oneshot_chan_cfg_t channelConfig = {};
+                channelConfig.atten = ADC_ATTEN_DB_12;
+                channelConfig.bitwidth = ADC_BITWIDTH_12;
+                ESP_ERROR_CHECK(adc_oneshot_config_channel(s_adcUnit, ADC_CHANNEL_7, &channelConfig));
+            }
 
             // Add formatters for the battery properties.
             Measurements::Measurement::AddFormatter(BATTERY_MEASUREMENT_PROPERTY_NAME, "%.2f");
@@ -74,10 +79,20 @@ namespace M5CoreInkSpecific
             InitializeADC();
             constexpr int SAMPLES = 8;
             uint32_t sum_mV = 0;
+            int count = 0;
             for (int i = 0; i < SAMPLES; i++)
-                sum_mV += esp_adc_cal_raw_to_voltage(adc1_get_raw(ADC1_CHANNEL_7), &s_adcChars);
+            {
+                int raw = 0;
+                if (s_adcUnit == nullptr || adc_oneshot_read(s_adcUnit, ADC_CHANNEL_7, &raw) != ESP_OK)
+                    continue;
+                int mV = adc1_shared_raw_to_mv(raw);
+                sum_mV += static_cast<uint32_t>(mV);
+                count++;
+            }
+            if (count == 0)
+                return 0;
             // Voltage divider on the CoreInk: 20.0k over 5.1k.
-            return static_cast<float>(sum_mV) / SAMPLES * 25.1f / 5.1f / 1000.0f;
+            return static_cast<float>(sum_mV) / count * 25.1f / 5.1f / 1000.0f;
         }
 
         /** Update the monitor with a voltage; the caller holds s_mutex. */

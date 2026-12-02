@@ -1,0 +1,29 @@
+# Secure Boot v2 + flash encryption: NOT ON BY DEFAULT. Add on top of sdkconfig.defaults for a device you want to
+# lock down, e.g. in platformio.ini:
+#   board_build.cmake_extra_args = -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.secure.example"
+# (test/generic-test env M5STACK_COREINK_SECURE builds this in CI, to prove the bootloader fits below 0xF000.)
+#
+# Read first: https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/security-features-enablement-workflows.html
+# - The first boot burns eFuses. That cannot be undone; a lost signing key means the device can never be updated again.
+# - Secure Boot v2 on the classic ESP32 needs chip revision v3.0 or newer. Check with `esptool.py chip_id`
+#   ("Chip is ESP32-PICO-D4 (revision v1.1)" means: not possible on that device; Secure Boot v1 would be).
+# - Updates (USB and OTA) must then be signed with the same key; USB flashing of plaintext images stops working in
+#   release mode.
+
+CONFIG_ESP32_REV_MIN_3=y
+
+# Secure Boot v2 (RSA-3072). The images are left unsigned by the build; sign them with
+#   espsecure.py sign_data --version 2 --keyfile secure_boot_signing_key.pem ...
+# or set CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y and CONFIG_SECURE_BOOT_SIGNING_KEY to the key file (keep it out
+# of git).
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
+
+# Flash encryption, development mode first (re-flashing over USB stays possible); switch to
+# CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y for devices that go out.
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y
+
+# NVS encryption (uses the nvs_keys partition that partitions.csv already reserves).
+CONFIG_NVS_ENCRYPTION=y

@@ -1,0 +1,43 @@
+# Only the options we set ourselves (ESP-IDF 6.x names); the rest stays at the ESP-IDF default.
+# The generated sdkconfig.<env> files are not kept in git: they are not portable across ESP-IDF versions.
+
+# Flash and partitions: ESP-IDF 6 layout (see partitions.csv). Devices move from IDF 4.2 to 6 over USB, not OTA.
+# The table at 0xF000 leaves 56 KB for the bootloader, enough for Secure Boot v2 and flash encryption; both stay OFF
+# here (they burn eFuses, irreversibly). To turn them on see sdkconfig.secure.example.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0xF000
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y
+
+# Size: the app partition is 1.875 MB (ESP-IDF 6.1 with Bluedroid classic + BLE + Wi-Fi was 4 KB over).
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+
+# IRAM (classic ESP32, Bluedroid + Wi-Fi was 156 bytes over): the Wi-Fi receive path in flash.
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+
+# Bluetooth: Bluedroid with classic BT (presence detection: name requests) and BLE (provisioning).
+CONFIG_BT_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BTDM=y
+CONFIG_BT_CLASSIC_ENABLED=y
+CONFIG_BT_BLE_ENABLED=y
+# BLE GATT server only (provisioning); no GATT client.
+CONFIG_BT_GATTC_ENABLE=n
+# Presence detection: phones pair as an A2DP sink during onboarding.
+CONFIG_BT_A2DP_ENABLE=y
+
+# Wi-Fi: WPA3-SAE (was already on in IDF 4.2).
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
+
+# System.
+CONFIG_FREERTOS_HZ=100
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
+
+# Provisioning: the app uses protocomm security 1 (security 2 is the default from ESP-IDF 6; switch with the app).
+CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1=y

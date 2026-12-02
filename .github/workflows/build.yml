@@ -23,6 +23,8 @@ jobs:
         platformio_env:
           - ESP32DEV
           - M5STACK_COREINK
+          # Secure Boot v2 + flash encryption (sdkconfig.secure.example): build check only.
+          - M5STACK_COREINK_SECURE
 
         # List of the examples to build.
         test_dir:

@@ -53,7 +53,7 @@ namespace ControlPanel
 
     static EventGroupHandle_t s_events = xEventGroupCreate();
 
-    Screen &sc = Screen::Instance();
+    // Screen::Instance() on use, not in a global: see generic_esp_32.cpp (no screen init before the scheduler runs).
     Menu menuState;
 
     static PresenceDetection::UseBluetooth *useBluetoothPtr = nullptr;
@@ -74,7 +74,7 @@ namespace ControlPanel
 
         // Add "terug" to the end of the OnboardedLines vector
         onboardedLines.push_back("terug");
-        sc.DrawMenu(onboardedLines, position);
+        Screen::Instance().DrawMenu(onboardedLines, position);
     }
 
     void CreateOnboardedSmartphone()
@@ -93,7 +93,7 @@ namespace ControlPanel
         // Add "terug" to the end of the OnboardedLines vector
 
         createOnboardedSmartphoneScreenLines.push_back("terug");
-        sc.DrawMenu(createOnboardedSmartphoneScreenLines, 5);
+        Screen::Instance().DrawMenu(createOnboardedSmartphoneScreenLines, 5);
     }
 
 
@@ -106,7 +106,7 @@ namespace ControlPanel
             "Nee",
             "terug"
         };
-        sc.DrawMenu(infoScreenLines, highlightedLine);
+        Screen::Instance().DrawMenu(infoScreenLines, highlightedLine);
     }
 
 
@@ -129,7 +129,7 @@ namespace ControlPanel
         ResetState();
         DeviceMenu::Close();
 #else
-        sc.DisplayInfoQR();
+        Screen::Instance().DisplayInfoQR();
         ResetState();
 #endif
     }
@@ -141,7 +141,7 @@ namespace ControlPanel
 #ifdef M5STACK_COREINK
         DeviceMenu::SubmenuDone();
 #else
-        sc.DisplayInfoQR();
+        Screen::Instance().DisplayInfoQR();
 #endif
     }
 
@@ -353,27 +353,27 @@ namespace ControlPanel
         gpio_config_t leftButton = {};
         leftButton.intr_type = GPIO_INTR_NEGEDGE;
         leftButton.mode = GPIO_MODE_INPUT;
-        leftButton.pin_bit_mask = GPIO_SEL_37;
+        leftButton.pin_bit_mask = (1ULL << GPIO_NUM_37);
         leftButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        leftButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        leftButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         auto err = gpio_config(&leftButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'up'");
 
         gpio_config_t pressButton = {};
         pressButton.intr_type = GPIO_INTR_NEGEDGE;
         pressButton.mode = GPIO_MODE_INPUT;
-        pressButton.pin_bit_mask = GPIO_SEL_38;
+        pressButton.pin_bit_mask = (1ULL << GPIO_NUM_38);
         pressButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        pressButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        pressButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         err = gpio_config(&pressButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'press'");
 
         gpio_config_t rightButton = {};
         rightButton.intr_type = GPIO_INTR_NEGEDGE;
         rightButton.mode = GPIO_MODE_INPUT;
-        rightButton.pin_bit_mask = GPIO_SEL_39;
+        rightButton.pin_bit_mask = (1ULL << GPIO_NUM_39);
         rightButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        rightButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        rightButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         err = gpio_config(&rightButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'down'");
 

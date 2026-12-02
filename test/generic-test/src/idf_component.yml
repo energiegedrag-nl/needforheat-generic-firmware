@@ -1,0 +1,8 @@
+## Components from the ESP Component Registry (https://components.espressif.com).
+## Every device firmware that uses needforheat-generic-firmware needs these too.
+dependencies:
+  idf: ">=6.0"
+  # Wi-Fi provisioning over BLE (same protocomm protocol as the old built-in wifi_provisioning, which left ESP-IDF in 6.0).
+  espressif/network_provisioning: "^1.0"
+  # cJSON left ESP-IDF in 6.0.
+  espressif/cjson: "^1.7"

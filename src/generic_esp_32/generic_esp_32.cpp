@@ -6,9 +6,10 @@
 #include <esp_netif.h>
 #include <esp_event.h>
 #include <esp_wifi.h>
-#include <wifi_provisioning/manager.h>
+#include <network_provisioning/manager.h>
 #include <esp_sntp.h>
-#include <esp32/rom/crc.h>
+#include <esp_app_desc.h>
+#include <esp_rom_crc.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
@@ -47,13 +48,15 @@
 #include <ota_firmware_updater.hpp>
 
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
-#include <wifi_provisioning/scheme_ble.h>
+#include <network_provisioning/scheme_ble.h>
 #endif // CONFIG_EXAMPLE_PROV_TRANSPORT_BLE
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
 #include <control_panel.hpp>
-#include <device_menu.hpp>
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
+#if defined(CONFIG_TWOMES_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
+#include <device_menu.hpp> // the CoreInk dial menu, also without presence detection (P1 firmware)
+#endif
 
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
@@ -232,7 +235,8 @@ namespace GenericESP32Firmware
         static gpio_num_t s_wifiResetLED = LED_WIFI_RESET;
 
 #ifdef M5STACK_COREINK
-        static Screen &s_screen = Screen::Instance();
+        // Not a global reference to Screen::Instance(): that would build the screen (LovyanGFX init, vTaskDelay) during
+        // static initialisation, before the FreeRTOS scheduler runs, and crash at boot on ESP-IDF 6.
 
         static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S);
 
@@ -314,7 +318,7 @@ namespace GenericESP32Firmware
                                 : stage == 1 ? "Klopt het wachtwoord? Is het 2,4 GHz? De module begint opnieuw."
                                              : "Aanmelden en eerste meting versturen...";
             // The counter follows the rows: the number of the step being worked on.
-            s_screen.DisplaySteps("Koppelen", stage == 2 ? "4 van 4" : stage < 0 ? "2 van 4" : "3 van 4", steps, message,
+            Screen::Instance().DisplaySteps("Koppelen", stage == 2 ? "4 van 4" : stage < 0 ? "2 van 4" : "3 van 4", steps, message,
                                   stage == 1 ? "" : "Houd de app open");
         }
 #endif // M5STACK_COREINK
@@ -329,13 +333,13 @@ namespace GenericESP32Firmware
             if (!bearer.empty())
             {
                 // Device was provisioned and activated.
-                s_screen.DisplayInfoQR();
+                Screen::Instance().DisplayInfoQR();
             }
             // If the device was not provisioned and activated,
             // the provisioning QR will still be on screen.
 
             // Let the refresh finish and power the panel down before the power is cut.
-            s_screen.PrepareForPowerOff();
+            Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
         }
 #endif // M5STACK_COREINK
@@ -405,40 +409,40 @@ namespace GenericESP32Firmware
                     break;
                 }
             }
-            else if (eventBase == WIFI_PROV_EVENT)
+            else if (eventBase == NETWORK_PROV_EVENT)
             {
                 switch (eventID)
                 {
-                case WIFI_PROV_START:
+                case NETWORK_PROV_START:
                     ESP_LOGD(TAG, "Provisioning started");
                     break;
-                case WIFI_PROV_CRED_RECV:
+                case NETWORK_PROV_WIFI_CRED_RECV:
                     ESP_LOGD(TAG, "Received Wi-Fi credentials");
 #ifdef M5STACK_COREINK
                     s_provisioningSsid = eventData ? std::string(reinterpret_cast<const char *>(static_cast<wifi_sta_config_t *>(eventData)->ssid)) : "";
                     ShowProvisioningProgress(0, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     break;
-                case WIFI_PROV_CRED_FAIL:
+                case NETWORK_PROV_WIFI_CRED_FAIL:
                     ESP_LOGE(TAG,
                              "Provisioning failed!\n\tReason : %s"
                              "\n\tRestarting in 5 seconds and try again...",
-                             (*(wifi_prov_sta_fail_reason_t *)eventData == WIFI_PROV_STA_AUTH_ERROR) ? "Wi-Fi station authentication failed" : "Wi-Fi access-point not found");
+                             (*(network_prov_wifi_sta_fail_reason_t *)eventData == NETWORK_PROV_WIFI_STA_AUTH_ERROR) ? "Wi-Fi station authentication failed" : "Wi-Fi access-point not found");
 #ifdef M5STACK_COREINK
                     ShowProvisioningProgress(1, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     vTaskDelay(Delay::Seconds(5));
                     ResetWireless();
                     break;
-                case WIFI_PROV_CRED_SUCCESS:
+                case NETWORK_PROV_WIFI_CRED_SUCCESS:
                     ESP_LOGD(TAG, "Provisioning successful");
 #ifdef M5STACK_COREINK
                     ShowProvisioningProgress(2, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     break;
-                case WIFI_PROV_END:
+                case NETWORK_PROV_END:
                     // De-initialize manager once provisioning is finished.
-                    wifi_prov_mgr_deinit();
+                    network_prov_mgr_deinit();
                     break;
                 default:
                     break;
@@ -483,7 +487,7 @@ namespace GenericESP32Firmware
 #ifdef CONFIG_NFH_QR_V1_JSON
             return Format::String(QR_CODE_PAYLOAD_TEMPLATE, GetDeviceServiceName().c_str(), pop.c_str());
 #else
-            uint16_t deviceTypeHash = ~crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
+            uint16_t deviceTypeHash = ~esp_rom_crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
             uint8_t mac[6] = {};
             esp_wifi_get_mac(WIFI_IF_STA, mac);
             return ProvisioningCode::Make(deviceTypeHash, &mac[3], std::strtoull(pop.c_str(), nullptr, 10));
@@ -658,8 +662,8 @@ namespace GenericESP32Firmware
             err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &WifiEventHandler, nullptr);
             if (Error::CheckAppendName(err, TAG, "An error occured when registering IP_EVENT handler"))
                 return err;
-            err = esp_event_handler_register(WIFI_PROV_EVENT, ESP_EVENT_ANY_ID, &WifiEventHandler, nullptr);
-            if (Error::CheckAppendName(err, TAG, "An error occured when registering WIFI_PROV_EVENT handler"))
+            err = esp_event_handler_register(NETWORK_PROV_EVENT, ESP_EVENT_ANY_ID, &WifiEventHandler, nullptr);
+            if (Error::CheckAppendName(err, TAG, "An error occured when registering NETWORK_PROV_EVENT handler"))
                 return err;
 
             // This function does not return an error.
@@ -725,17 +729,17 @@ namespace GenericESP32Firmware
         {
             ESP_LOGD(TAG, "Initializing provisioning.");
 
-            wifi_prov_mgr_config_t wifiProvConfig;
+            network_prov_mgr_config_t wifiProvConfig = {}; // zero: network_provisioning added fields (e.g. Wi-Fi connection attempts: 0 = default)
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
-            wifiProvConfig.scheme = wifi_prov_scheme_ble;
+            wifiProvConfig.scheme = network_prov_scheme_ble;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
-            wifiProvConfig.scheme = wifi_prov_scheme_softap;
+            wifiProvConfig.scheme = network_prov_scheme_softap;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
-            wifiProvConfig.scheme_event_handler = WIFI_PROV_EVENT_HANDLER_NONE;
-            wifiProvConfig.app_event_handler = WIFI_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.scheme_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.app_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
 
-            auto err = wifi_prov_mgr_init(wifiProvConfig);
+            auto err = network_prov_mgr_init(wifiProvConfig);
             if (Error::Check(err, TAG))
                 return err;
 
@@ -801,7 +805,7 @@ namespace GenericESP32Firmware
             InitializeTimeSync();
 
             // Log the booted firmware version to the backend.
-            auto appDescription = esp_ota_get_app_description();
+            auto appDescription = esp_app_get_description();
             OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", appDescription->version);
 
             ESP_LOGD(TAG, "Sending a heartbeat once.");
@@ -868,7 +872,7 @@ namespace GenericESP32Firmware
                 uint32_t fails = 0;
                 NVS::Get(NVS_NAMESPACE, "wifi_fail", fails);
                 fails++;
-                uint32_t skip = std::min((1u << std::min<uint32_t>(fails - 1, 5)) - 1, BATTERY_MAX_SKIP_ROUNDS);
+                uint32_t skip = std::min<uint32_t>((1u << std::min<uint32_t>(fails - 1, 5)) - 1, BATTERY_MAX_SKIP_ROUNDS);
                 NVS::Set(NVS_NAMESPACE, "wifi_fail", fails);
                 NVS::Set(NVS_NAMESPACE, "wifi_skip", skip);
                 s_skipWifiThisRound = true; // no more searching in this round (the upload would try again)
@@ -879,8 +883,8 @@ namespace GenericESP32Firmware
 #if M5STACK_COREINK
         void ShowProvisioningQR()
         {
-            s_screen.DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
-                                           esp_ota_get_app_description()->version);
+            Screen::Instance().DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
+                                           esp_app_get_description()->version);
         }
 
         void PreActionTask(void *)
@@ -917,7 +921,7 @@ namespace GenericESP32Firmware
             {
                 if (s_preConfirmUntil == 0 || s_preActionRunning || !s_provisioningScreen)
                     break;
-                s_screen.DisplayMessage(s_preAction.title, paragraphs, "nog " + std::to_string(left) + " s");
+                Screen::Instance().DisplayMessage(s_preAction.title, paragraphs, "nog " + std::to_string(left) + " s");
                 for (int waited = 0; waited < STEP_S * 1000; waited += POLL_MS)
                 {
                     if (s_preConfirmUntil == 0 || s_preActionRunning || !s_provisioningScreen)
@@ -971,8 +975,7 @@ namespace GenericESP32Firmware
                 gpio_config_t config = {};
                 config.intr_type = GPIO_INTR_NEGEDGE;
                 config.mode = GPIO_MODE_INPUT;
-                config.pin_bit_mask = 1ULL << pin;
-                config.pull_up_en = GPIO_PULLUP_ENABLE;
+                config.pin_bit_mask = 1ULL << pin; // GPIO 38/39: input-only, external pull-ups on the CoreInk
                 gpio_config(&config);
             }
             // Long press (5 s) on the dial asks; a short turn down confirms. After provisioning the presence menu
@@ -994,14 +997,14 @@ namespace GenericESP32Firmware
             // Prov manager was initialized in InitializeProvisioning().
 
             bool isProvisioned = false;
-            auto err = wifi_prov_mgr_is_provisioned(&isProvisioned);
+            auto err = network_prov_mgr_is_wifi_provisioned(&isProvisioned);
             if (Error::Check(err, TAG))
                 return err;
 
             if (isProvisioned)
             {
                 // Manager is no longer needed. De-initialize it.
-                wifi_prov_mgr_deinit();
+                network_prov_mgr_deinit();
 
                 ESP_LOGD(TAG, "Device is already provisioned.");
 
@@ -1018,7 +1021,7 @@ namespace GenericESP32Firmware
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
-            /* This step is only useful when scheme is wifi_prov_scheme_ble. This will
+            /* This step is only useful when scheme is network_prov_scheme_ble. This will
              * set a custom 128 bit UUID which will be included in the BLE advertisement
              * and will correspond to the primary GATT service that provides provisioning
              * endpoints as GATT characteristics. Each GATT characteristic will be
@@ -1032,23 +1035,23 @@ namespace GenericESP32Firmware
                                      0x3f, 0x6b, 0xf4, 0xbf,
                                      0xea, 0x4a, 0x82, 0x03,
                                      0x04, 0x90, 0x1a, 0x02};
-            err = wifi_prov_scheme_ble_set_service_uuid(serviceUUID);
+            err = network_prov_scheme_ble_set_service_uuid(serviceUUID);
             if (Error::Check(err, TAG))
                 return err;
 #endif // CONFIG_TWOMES_PROV_TRANSPORT_BLE
 
-            wifi_prov_security_t security = WIFI_PROV_SECURITY_1;
+            network_prov_security_t security = NETWORK_PROV_SECURITY_1;
             auto datStr = GetDat();
             auto serviceName = GetDeviceServiceName();
             // Extra endpoint for configuration from the app (which server to use); create before starting.
-            err = wifi_prov_mgr_endpoint_create(PROV_CONFIG_ENDPOINT);
+            err = network_prov_mgr_endpoint_create(PROV_CONFIG_ENDPOINT);
             Error::Check(err, TAG);
 
-            err = wifi_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
+            err = network_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
             if (Error::Check(err, TAG))
                 return err;
 
-            err = wifi_prov_mgr_endpoint_register(PROV_CONFIG_ENDPOINT, ProvConfigHandler, nullptr);
+            err = network_prov_mgr_endpoint_register(PROV_CONFIG_ENDPOINT, ProvConfigHandler, nullptr);
             Error::Check(err, TAG);
 
             // Wait until Wi-Fi connection is made.
@@ -1189,7 +1192,7 @@ namespace GenericESP32Firmware
                 ESP_LOGE(TAG, "The server refused the activation %u times (status %d). Starting provisioning again.",
                          static_cast<unsigned>(failures), status);
 #ifdef M5STACK_COREINK
-                s_screen.DisplayMessage("Koppelen mislukt",
+                Screen::Instance().DisplayMessage("Koppelen mislukt",
                                         {"De server weigert deze module.",
                                          "Zo meteen verschijnt de QR-code weer: scan die opnieuw met de app.",
                                          "Lukt het weer niet? Neem contact op met de onderzoeker."},
@@ -1206,7 +1209,7 @@ namespace GenericESP32Firmware
             const std::string reason = status <= 0 ? "Server niet bereikbaar."
                                        : refused   ? "Server weigert de module."
                                                    : "Server antwoordt met een fout. Is de module al toegevoegd in de app?";
-            s_screen.DisplayMessage("Activeren lukt niet",
+            Screen::Instance().DisplayMessage("Activeren lukt niet",
                                     {reason,
                                      "Nieuwe poging over " + std::to_string(delay_s / 60) + " min.",
                                      "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
@@ -1218,7 +1221,7 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
             rtc_set_alarm(time(nullptr) + delay_s);
             vTaskDelay(Delay::MilliSeconds(250));
-            s_screen.PrepareForPowerOff();
+            Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
             // Still running: USB power keeps the CoreInk on. Wait instead.
 #endif // M5STACK_COREINK
@@ -1242,7 +1245,7 @@ namespace GenericESP32Firmware
 
     void DisplayMessage(const std::string &title, const std::vector<std::string> &paragraphs, const std::string &footer)
     {
-        s_screen.DisplayMessage(title, paragraphs, footer);
+        Screen::Instance().DisplayMessage(title, paragraphs, footer);
     }
 #endif // M5STACK_COREINK
 
@@ -1260,7 +1263,7 @@ namespace GenericESP32Firmware
 
         s_deviceTypeName = deviceTypeName;
 
-        ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_ota_get_app_description()->version);
+        ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
 
         NVS::Initialize();
 
@@ -1322,10 +1325,10 @@ namespace GenericESP32Firmware
         const bool scheduledRound = rtc_woken_by_alarm();
         if (!scheduledRound)
             RefreshInfoURL();
-        s_screen.SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
+        Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
         if (!s_pairingShown && !scheduledRound)
         {
-            s_screen.DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
             Scheduler::RequestRunNow(); // the scheduler's first round then runs every task
         }
@@ -1339,7 +1342,7 @@ namespace GenericESP32Firmware
         // screen showed the running one. Devices without the key report once.
         {
             std::string reported;
-            std::string running = esp_ota_get_app_description()->version;
+            std::string running = esp_app_get_description()->version;
             if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != running)
             {
                 ESP_LOGI(TAG, "Reporting booted_fw %s (last reported: %s).", running.c_str(),
@@ -1353,7 +1356,7 @@ namespace GenericESP32Firmware
 
     std::string GetDeviceServiceName()
     {
-        uint16_t deviceTypeHash = ~crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
+        uint16_t deviceTypeHash = ~esp_rom_crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
 
         uint8_t eth_mac[6];
         auto err = esp_wifi_get_mac(WIFI_IF_STA, eth_mac);
@@ -1369,18 +1372,18 @@ namespace GenericESP32Firmware
         auto now = time(nullptr);
         ESP_LOGD(TAG, "Time before synchronization: %s", ctime(&now));
 
-        if (sntp_enabled())
+        if (esp_sntp_enabled())
             return;
 
         ESP_LOGD(TAG, "Initializing SNTP.");
 
-        sntp_setoperatingmode(SNTP_OPMODE_POLL);
-        sntp_setservername(0, "pool.ntp.org");
+        esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+        esp_sntp_setservername(0, "pool.ntp.org");
         sntp_set_time_sync_notification_cb(TimeSyncNotificationCallback);
 #ifdef CONFIG_SNTP_TIME_SYNC_METHOD_SMOOTH
         sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
 #endif
-        sntp_init();
+        esp_sntp_init();
 
         for (int tries = 1; tries <= NTP_MAX_SYNC_TRIES; tries++)
         {
@@ -1503,7 +1506,7 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
         // No overview yet (just paired, first measurement not in): still leave the menu, or "terug" seems to do
         // nothing.
-        s_screen.DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
+        Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
                                 {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
 #endif // M5STACK_COREINK
     }
@@ -1513,7 +1516,7 @@ namespace GenericESP32Firmware
         std::vector<std::string> lines;
         lines.push_back(GetDeviceServiceName());
         // Compact like the header: "v1.2.0-rc.16" -> "1.2.0r16".
-        std::string version = esp_ota_get_app_description()->version;
+        std::string version = esp_app_get_description()->version;
         if (!version.empty() && version[0] == 'v')
             version.erase(0, 1);
         auto rc = version.find("-rc.");
@@ -1622,11 +1625,11 @@ namespace GenericESP32Firmware
         auto infoURL = GetInfoURL();
         if (infoURL.empty())
         {
-            s_screen.DisplayMessage("Info", {"Geen infopagina ingesteld voor dit onderzoek.", "Vraag de bewoner die meedoet."}, "Druk: terug");
+            Screen::Instance().DisplayMessage("Info", {"Geen infopagina ingesteld voor dit onderzoek.", "Vraag de bewoner die meedoet."}, "Druk: terug");
             return;
         }
-        s_screen.SetInfoQRDetails(infoURL, QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        s_screen.DisplayInfoQR();
+        Screen::Instance().SetInfoQRDetails(infoURL, QR_PADDING, POST_PROVISIONING_INFO_TEXT);
+        Screen::Instance().DisplayInfoQR();
     }
 
     namespace
@@ -1666,14 +1669,14 @@ namespace GenericESP32Firmware
                 // in a living room at night does more harm than an empty battery.
                 if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
                     Buzzer::Buzz(150, 3);
-                s_screen.DisplayMessage("Batterij bijna leeg",
+                Screen::Instance().DisplayMessage("Batterij bijna leeg",
                                         {"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
                                         "lading " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");
                 return;
             }
             if (battery.level == BatteryMonitor::Level::Empty)
             {
-                s_screen.DisplayMessage("Batterij leeg",
+                Screen::Instance().DisplayMessage("Batterij leeg",
                                         {"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
                                         "");
                 return;
@@ -1710,7 +1713,7 @@ namespace GenericESP32Firmware
             else
                 status.footerLeft = "alles verstuurd";
         }
-        s_screen.DisplayStatus(status);
+        Screen::Instance().DisplayStatus(status);
     }
     } // namespace
 #endif // M5STACK_COREINK
@@ -1759,7 +1762,7 @@ namespace GenericESP32Firmware
 
         ESP_LOGD(TAG, "Sending data to backend with length: %d, data:\n%s", dataSend.size(), dataSend.c_str());
 
-        ESP_LOGD(TAG, "Remaining heap space: %d", esp_get_free_heap_size());
+        ESP_LOGD(TAG, "Remaining heap space: %u", static_cast<unsigned>(esp_get_free_heap_size()));
 
         return HTTPUtil::HTTPRequest(config, headersReceive, dataReceive, headersSend, dataSend);
     }
