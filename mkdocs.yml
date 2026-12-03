@@ -57,7 +57,8 @@ nav:
     - Adding measurements : measuring/measuring.md
     - Scheduling: measuring/scheduling.md
     - Running measurement tasks: measuring/running-tasks.md
-    - Uploading: measuring/uploading.md    
+    - Uploading: measuring/uploading.md
+    - Battery life and upload interval: measuring/battery-life.md    
   - Documenting:
     - Generic library: documenting/generic-library.md
     - Device installation manual: documenting/installation-manual.md
