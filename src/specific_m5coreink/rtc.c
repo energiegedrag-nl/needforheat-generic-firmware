@@ -18,13 +18,24 @@ void rtc_initialize() {
   bm8563.read = i2c_hal_read;
   bm8563.write = i2c_hal_write;
 
-  // Before bm8563_init clears it: the alarm flag tells whether the RTC alarm switched the device on, i.e. this start
-  // is a scheduled measurement round on battery (the device is off between rounds), not the power button or a reset.
+  // The alarm flag tells whether the RTC alarm switched the device on, i.e. this start is a scheduled measurement round
+  // on battery (the device is off between rounds), not the power button or a reset.
   uint8_t reg = 0;
   if (bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_READ, &reg) == BM8563_OK)
+  {
     s_woken_by_alarm = (reg & BM8563_AF) != 0;
 
-  bm8563_init(&bm8563);
+    // Clear the flags (INT goes inactive; GPIO12 already holds the power) but keep the alarm armed. bm8563_init() wrote
+    // 0 to control/status 2, which also cleared AIE: a start that died before the next rtc_set_alarm() (a restart while
+    // the power was still going down after a power-off) left the module off without an alarm, until the power button
+    // (3-12-2026, LRM v2.0.0-rc.7: off after 17:47, no wake at 17:50 or 18:00).
+    reg &= ~(BM8563_AF | BM8563_TF | BM8563_TIE);
+    bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_WRITE, &reg);
+  }
+
+  // Control/status 1: normal mode, clock running (what bm8563_init() also wrote there).
+  uint8_t status1 = 0x00;
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS1_WRITE, &status1);
 }
 
 // true when the RTC alarm switched the device on (see rtc_initialize)
@@ -113,6 +124,13 @@ void rtc_set_alarm(time_t alarm_time) {
 
   // set rtc alarm.
   bm8563_ioctl(&bm8563, BM8563_ALARM_SET, &rtc_time);
+}
+
+void rtc_disable_alarm() {
+  uint8_t reg;
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_READ, &reg);
+  reg &= ~(BM8563_AF | BM8563_TF | BM8563_AIE);
+  bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_WRITE, &reg);
 }
 
 // get the time that the RTC alarm was set to

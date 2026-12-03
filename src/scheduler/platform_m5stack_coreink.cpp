@@ -4,6 +4,8 @@
 
 #include <esp_log.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
+#include <esp_attr.h>
 #include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_wifi.h>
@@ -19,6 +21,7 @@
 #include <specific_m5coreink/rtc.h>
 #include <util/screen.hpp>
 #include <scheduler.hpp>
+#include <util/round_trace.hpp>
 
 constexpr const char *TAG = "Scheduler";
 
@@ -38,8 +41,15 @@ constexpr double LIGHT_SLEEP_THRESHOLD_s = 10;
 
 constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 
+// Deep sleep after a power-off (see WaitUntilNextTaskTime): wake this much before the next round when the power stayed.
+constexpr int64_t DEEP_SLEEP_EARLY_s = 5;
+constexpr uint32_t DEEP_SLEEP_MAGIC = 0x4E464844; // "NFHD"
+
 namespace
 {
+    // Survives deep sleep, not a power cut: set just before the deep sleep that follows a power-off.
+    RTC_NOINIT_ATTR uint32_t s_deepSleepMagic;
+
     uint32_t s_powerOffFailures = 0;
     M5StackCoreInk::PowerOffDiagnostics s_lastDiagnostics;
 
@@ -72,6 +82,35 @@ namespace M5StackCoreInk
     PowerOffDiagnostics LastPowerOffDiagnostics()
     {
         return s_lastDiagnostics;
+    }
+
+    void CheckWakeFromPowerOff()
+    {
+        bool fromPowerOff = s_deepSleepMagic == DEEP_SLEEP_MAGIC && esp_reset_reason() == ESP_RST_DEEPSLEEP;
+        s_deepSleepMagic = 0;
+        if (!fromPowerOff)
+            return;
+
+        // The power stayed through the power-off. USB, unless the RTC INT output (alarm flag at this start, while the
+        // timer wakes before the alarm) or the power button held it.
+        PowerOffDiagnostics diagnostics;
+        diagnostics.rtcStatus2 = rtc_control_status2();
+        diagnostics.rtcIntActive = rtc_woken_by_alarm() || RtcIntActive();
+        diagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
+        if (diagnostics.rtcIntActive || diagnostics.buttonPressed)
+        {
+            diagnostics.alarmIn_s = rtc_alarm_in_seconds();
+            s_lastDiagnostics = diagnostics;
+            s_powerOffFailures++;
+            ESP_LOGW(TAG, "Woke from deep sleep after a power-off: power held (RTC INT %s, button %s).",
+                     diagnostics.rtcIntActive ? "active" : "inactive", diagnostics.buttonPressed ? "pressed" : "released");
+        }
+        else
+        {
+            ESP_LOGI(TAG, "Woke from deep sleep after a power-off (cause %d): external power.",
+                     static_cast<int>(esp_sleep_get_wakeup_cause()));
+            M5CoreInkSpecific::SetExternalPower();
+        }
     }
 
     void WaitUntilNextTaskTime(time_t nextTaskTime_s)
@@ -133,44 +172,46 @@ namespace M5StackCoreInk
         {
             // Turn off the ESP32 and wake it up using the extenal RTC.
             ESP_LOGD(TAG, "Powering off for %li seconds", inactiveTime_s);
+            RoundTrace::Mark(RoundTrace::PoweringOff);
             rtc_set_alarm(nextTaskTime_s);
+
+            // Read the alarm back: switching off without a valid alarm means off until the power button. Retry once;
+            // still wrong is recorded (AlarmNotSet), so the next start reports it if the module ever comes back.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                int32_t alarmIn_s = rtc_alarm_in_seconds();
+                int32_t expected_s = static_cast<int32_t>(nextTaskTime_s - time(nullptr));
+                if (alarmIn_s >= 0 && alarmIn_s >= expected_s - 90 && alarmIn_s <= expected_s + 90)
+                    break;
+                ESP_LOGE(TAG, "RTC alarm in %li s, expected about %li s (attempt %d).", static_cast<long>(alarmIn_s),
+                         static_cast<long>(expected_s), attempt + 1);
+                if (attempt == 0)
+                    rtc_set_alarm(nextTaskTime_s);
+                else
+                    RoundTrace::Mark(RoundTrace::AlarmNotSet);
+            }
             vTaskDelay(Delay::MilliSeconds(250));
 
             // Let the screen finish its refresh and put the panel to sleep before the power is cut.
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
 
-            // Still running. Since the GPIO1 fix (v3.5.0-rc.3) a CoreInk on battery does switch off, so what holds the
-            // power on is USB (USB_5V -> D19 -> Q5), unless the RTC INT output or the power button does. USB is not
-            // always visible in the voltage (a laptop on 1-12-2026: 3.98 to 4.11 V, below the 4.15 V threshold), so
-            // only RTC INT or the button count as a failed power-off; anything else is external power.
-            vTaskDelay(Delay::MilliSeconds(500));
-            M5StackCoreInk::PowerOffDiagnostics diagnostics;
-            diagnostics.rtcStatus2 = rtc_control_status2();
-            diagnostics.rtcIntActive = RtcIntActive();
-            diagnostics.buttonPressed = gpio_get_level(GPIO_NUM_27) == 0;
-            if (diagnostics.rtcIntActive || diagnostics.buttonPressed)
-            {
-                diagnostics.alarmIn_s = rtc_alarm_in_seconds();
-                s_lastDiagnostics = diagnostics;
-                s_powerOffFailures++;
-                ESP_LOGW(TAG, "Still on after switching off (%u times; RTC status2 0x%02x, INT %s, button %s, alarm in "
-                              "%li s, wait %li s).",
-                         static_cast<unsigned>(s_powerOffFailures), diagnostics.rtcStatus2,
-                         diagnostics.rtcIntActive ? "active" : "inactive",
-                         diagnostics.buttonPressed ? "pressed" : "released",
-                         static_cast<long>(diagnostics.alarmIn_s), static_cast<long>(inactiveTime_s));
-            }
-            else
-            {
-                ESP_LOGD(TAG, "Unable to shutdown because USB power is connected (RTC status2 0x%02x). Delaying instead.",
-                         diagnostics.rtcStatus2);
-                M5CoreInkSpecific::SetExternalPower();
-            }
-
-            // Delay until the next task time in case the device did not power off (on USB); "Nu meten" in the device
-            // menu ends the wait early.
-            Scheduler::DelayOrRunNow(Delay::Seconds(inactiveTime_s));
+            // Land in deep sleep at once, with GPIO1 and GPIO12 held low. A running ESP32 on the collapsing rail
+            // browned out and restarted; its ROM then drove TX (GPIO1) high, which powers the CH9102 and through it the
+            // power switch, and sometimes left the CoreInk latched on with the ESP32 held in reset (3-12-2026: 3.23 V
+            // on 3V3, RST and the power button without effect, only USB brought it back; overnight 2/3-12 the battery
+            // drained in 10 h). Asleep the ESP32 draws microamps, does not brown out and cannot restart: on battery the
+            // power simply goes and the RTC alarm switches the module on for the next round.
+            // When the power stays (USB, or something else holds it) the timer wakes it shortly before the next round,
+            // or the wheel press (GPIO38) for "Nu meten"; the start then sees the deep-sleep wake (CheckWakeFromPowerOff).
+            int64_t sleep_s = inactiveTime_s > 2 * DEEP_SLEEP_EARLY_s ? inactiveTime_s - DEEP_SLEEP_EARLY_s : inactiveTime_s;
+            s_deepSleepMagic = DEEP_SLEEP_MAGIC;
+            gpio_hold_en(GPIO_NUM_1);
+            gpio_hold_en(GPIO_NUM_12);
+            gpio_deep_sleep_hold_en();
+            esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleep_s) * FACTOR_s_TO_uS);
+            esp_sleep_enable_ext0_wakeup(GPIO_NUM_38, 0);
+            esp_deep_sleep_start();
         }
     }
 } // namespace M5StackCoreInk
