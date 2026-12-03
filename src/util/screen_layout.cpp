@@ -386,8 +386,21 @@ int ScreenLayout::Footer(const std::string &left, const std::string &right)
 	};
 	auto iconY = [](const Icons::Icon *icon) { return FOOTER_LINE + 2 + (H - FOOTER_LINE - 2 - icon->height) / 2; };
 
+	// The left side (upload status) has priority over the right (power source: P1, USB, accu): when both do not fit,
+	// the right side is left out (TODO #batch, 3-12-2026).
+	bool showRight = !right.empty();
+	if (showRight)
+	{
+		std::string leftText, rightText;
+		const Icons::Icon *leftIcon = split(left, leftText);
+		const Icons::Icon *rightIcon = split(right, rightText);
+		int leftNeeds = (leftIcon != nullptr ? leftIcon->width + 5 : 0) + m_canvas.textWidth(leftText.c_str());
+		int rightNeeds = (rightIcon != nullptr ? rightIcon->width + (rightText.empty() ? 0 : 4) : 0) +
+						 (rightText.empty() ? 0 : m_canvas.textWidth(rightText.c_str())) + 8;
+		showRight = MARGIN + leftNeeds + rightNeeds <= W - MARGIN;
+	}
 	int rightWidth = 0;
-	if (!right.empty())
+	if (showRight)
 	{
 		std::string text;
 		const Icons::Icon *icon = split(right, text);

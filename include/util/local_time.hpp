@@ -173,6 +173,17 @@ namespace LocalTime
 		return weekday ? std::string(WeekdayNl(local)) + " " + date : date;
 	}
 
+	/**
+	 * Date and time of the measurement on the screen, for the header: "wo 3 dec 14:10". Always with the date, so it
+	 * does not read as a clock (the screen refreshes only with a measurement). Without weekday next to a TEST badge.
+	 */
+	inline std::string MeasuredNl(const struct tm &local, bool weekday = true)
+	{
+		char clock[8];
+		std::snprintf(clock, sizeof(clock), "%02d:%02d", local.tm_hour, local.tm_min);
+		return DateNl(local, weekday) + " " + clock;
+	}
+
 	/** When the last upload was, for the footer next to the upload icon: today "14:10", within the last 6 days the
 	 *  weekday ("di"), older the date ("11 nov"). */
 	inline std::string SentNl(const struct tm &sent, const struct tm &today, bool todayKnown)

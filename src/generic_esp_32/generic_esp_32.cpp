@@ -166,6 +166,7 @@ namespace GenericESP32Firmware
         constexpr uint32_t BATTERY_MAX_SKIP_ROUNDS = 5;
         static std::atomic<bool> s_wifiStarted{false};      // StartWireless ran: provisioned, normal operation
         static std::atomic<bool> s_skipWifiThisRound{false}; // on battery: no search this round (backoff)
+        static std::atomic<bool> s_deferUpload{false};       // on battery: no upload this round (TODO #batch)
         static std::atomic<int> s_reconnectDelay_s{RECONNECT_FIRST_S};
         static std::atomic<time_t> s_wifiLostAt{0};
         static std::atomic<time_t> s_nextWifiAttemptAt{0};
@@ -847,10 +848,48 @@ namespace GenericESP32Firmware
          *
          * @returns ESP error.
          */
+        /**
+         * On battery: upload only once per UploadPolicy::BATTERY_UPLOAD_INTERVAL_S (TODO #batch). A round between
+         * upload moments does not start Wi-Fi at all; its measurements wait in the persistent buffer. Only for a round
+         * started by the RTC alarm: a start by hand (power button, reset, flashing) uploads, and so does a round with a
+         * firmware version the server has not heard of yet (booted_fw).
+         */
+        bool DeferUploadThisRound()
+        {
+#ifdef M5STACK_COREINK
+            if (!rtc_woken_by_alarm())
+                return false;
+            std::string reported;
+            if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
+                return false;
+            time_t now = time(nullptr);
+            struct tm utc = {};
+            gmtime_r(&now, &utc);
+            bool synced = utc.tm_year + 1900 >= 2024;
+            time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+            uint32_t pending = SecureUpload::PersistentStore::GetInstance().Pending();
+            if (!SecureUpload::PersistentStore::GetInstance().Available())
+                return false; // no buffer on flash: the measurements would be lost at the power-off
+            bool due = UploadPolicy::IsUploadDue(now, last, pending, synced);
+            ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u waiting).", due ? "now" : "later",
+                     static_cast<long long>(last > 0 ? now - last : -1), static_cast<unsigned>(pending));
+            return !due;
+#else
+            return false;
+#endif
+        }
+
         esp_err_t StartWireless()
         {
             s_wifiStarted = true;
             bool mains = OnMains();
+            if (!s_wifiInitialized && !mains && DeferUploadThisRound())
+            {
+                // Between upload moments: no Wi-Fi this round. "Nu meten" lifts it (RequestWifiAttempt).
+                s_deferUpload = true;
+                s_skipWifiThisRound = true;
+                return ESP_OK;
+            }
             if (!s_wifiInitialized && !mains)
             {
                 // On battery after failed searches: skip the search in some rounds (kept across boots in NVS).
@@ -1484,8 +1523,14 @@ namespace GenericESP32Firmware
         return connected;
     }
 
+    bool UploadDeferred()
+    {
+        return s_deferUpload;
+    }
+
     void RequestWifiAttempt()
     {
+        s_deferUpload = false;
         s_skipWifiThisRound = false;
         s_reconnectDelay_s = RECONNECT_FIRST_S;
         NVS::Set(NVS_NAMESPACE, "wifi_skip", static_cast<uint32_t>(0));
@@ -1514,9 +1559,10 @@ namespace GenericESP32Firmware
         /** The last overview as the device gave it (before the generic fields are filled in), for RefreshStatus. */
         std::mutex s_lastStatusMutex;
         Screen::Status s_lastStatus;
+        time_t s_lastStatusTime = 0; // when the device gave it: the time of the measurement, for the header
         bool s_haveStatus = false;
 
-        void DrawStatus(Screen::Status status);
+        void DrawStatus(Screen::Status status, time_t measured);
     } // namespace
 
     void DisplayStatus(Screen::Status status)
@@ -1524,24 +1570,29 @@ namespace GenericESP32Firmware
         {
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             s_lastStatus = status;
+            s_lastStatusTime = time(nullptr);
             s_haveStatus = true;
         }
-        DrawStatus(status);
+        DrawStatus(status, time(nullptr));
     }
 
     void RefreshStatus()
     {
         Screen::Status status;
+        time_t measured = 0;
         bool haveStatus;
         {
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             haveStatus = s_haveStatus;
             if (haveStatus)
+            {
                 status = s_lastStatus;
+                measured = s_lastStatusTime;
+            }
         }
         if (haveStatus)
         {
-            DrawStatus(status);
+            DrawStatus(status, measured);
             return;
         }
 #ifdef M5STACK_COREINK
@@ -1590,6 +1641,8 @@ namespace GenericESP32Firmware
                 lines.push_back("Wifi weg sinds " + clock(s_wifiLostAt));
             if (s_nextWifiAttemptAt > 0)
                 lines.push_back("Nieuwe poging " + clock(s_nextWifiAttemptAt));
+            else if (s_deferUpload)
+                lines.push_back("Wifi uit tot upload");
             else if (s_skipWifiThisRound)
                 lines.push_back("Zoekt minder vaak");
         }
@@ -1675,18 +1728,28 @@ namespace GenericESP32Firmware
 
     namespace
     {
-    void DrawStatus(Screen::Status status)
+    /** For "late" on the screen: the measurement interval of the devices with a screen (living room module). */
+    constexpr int64_t MEASUREMENT_INTERVAL_FOR_SCREEN_S = 10 * 60;
+
+    /** The upload interval that applies now: every round on mains, once per few hours on battery. */
+    int64_t UploadIntervalForScreen_s()
+    {
+        return OnMains() ? MEASUREMENT_INTERVAL_FOR_SCREEN_S : UploadPolicy::BATTERY_UPLOAD_INTERVAL_S;
+    }
+
+    void DrawStatus(Screen::Status status, time_t measured)
     {
         // Wi-Fi icon: connected to an access point now, or the last upload succeeded recently. The event bit
         // WIFI_CONNECTED_EVENT is no good here: the connect loops wait for it with clear-on-exit, so it is 0 right
-        // after connecting and the icon showed "no Wi-Fi" all the time (20-11). Between uploads the radio may be off
-        // (light sleep), hence also the last upload: within two upload rounds counts as connected.
+        // after connecting and the icon showed "no Wi-Fi" all the time (20-11). Between uploads the radio is off, hence
+        // also the last upload: not late yet (on battery one upload per few hours, TODO #batch) counts as connected.
         {
             wifi_ap_record_t ap{};
             bool associated = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
             time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
             time_t nowForWifi = time(nullptr);
-            bool recentUpload = last > 0 && nowForWifi >= last && nowForWifi - last <= 25 * 60;
+            bool recentUpload = last > 0 && !UploadPolicy::IsUploadLate(nowForWifi, last, UploadIntervalForScreen_s(),
+                                                                        MEASUREMENT_INTERVAL_FOR_SCREEN_S);
             status.wifiConnected = associated || recentUpload;
         }
         // The header shows the date, not a clock: the screen only refreshes with a measurement, so a time of day there
@@ -1725,9 +1788,15 @@ namespace GenericESP32Firmware
         }
 
         if (status.badge.empty())
-            status.badge = ServerBadge();
+            status.badge = ServerBadge().substr(0, 1); // "T": next to date and time the whole word does not fit
         if (status.date.empty() && synchronised)
-            status.date = LocalTime::DateNl(today, status.badge.empty()); // with a TEST badge the weekday does not fit
+        {
+            // Date and time of the measurement shown (not now: a redraw after the menu keeps the measurement's time).
+            struct tm measuredLocal = today;
+            if (measured > 0)
+                LocalTimeForScreen(measured, measuredLocal);
+            status.date = LocalTime::MeasuredNl(measuredLocal, status.badge.empty()); // with a badge: no weekday
+        }
         std::string batteryWarning = haveBattery ? BatteryMonitor::FooterText(battery) : "";
         if (status.footerLeft.empty() && !batteryWarning.empty())
         {
@@ -1738,21 +1807,23 @@ namespace GenericESP32Firmware
         {
             auto pending = SecureUpload::PersistentStore::GetInstance().Pending();
             time_t lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
-            if (pending > 0)
+            bool late = UploadPolicy::IsUploadLate(now, lastUpload, UploadIntervalForScreen_s(),
+                                                   MEASUREMENT_INTERVAL_FOR_SCREEN_S);
+            if (pending > 0 && late)
             {
-                // Cloud with a stroke: measurements are waiting on the device until the server can be reached.
+                // Cloud with a stroke: the planned upload did not succeed; measurements wait on the device.
                 status.footerLeft = "icon:not_uploaded " + std::to_string(pending) + " metingen";
                 status.footerRight.clear(); // the warning gets the whole footer
             }
-            else if (lastUpload > 0)
+            else if (pending > 0)
             {
+                // Measurements wait as planned (on battery: one upload per few hours): when the last upload was.
                 struct tm local;
                 LocalTimeForScreen(lastUpload, local);
-                // Cloud with a check mark: the measurements are on the server; next to it when that was.
-                status.footerLeft = "icon:uploaded " + LocalTime::SentNl(local, today, synchronised);
+                status.footerLeft = "icon:uploaded verstuurd " + LocalTime::SentNl(local, today, synchronised);
             }
             else
-                status.footerLeft = "alles verstuurd";
+                status.footerLeft = "icon:uploaded verstuurd"; // everything is on the server
         }
         Screen::Instance().DisplayStatus(status);
     }
