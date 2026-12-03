@@ -34,4 +34,10 @@ namespace M5StackCoreInk
         int32_t alarmIn_s = -1;      // seconds from RTC time to the alarm's hour:minute; see rtc_alarm_in_seconds()
     };
     PowerOffDiagnostics LastPowerOffDiagnostics();
+
+    /**
+     * Call early at start, after the RTC and the battery reading: a wake from the deep sleep that follows a power-off
+     * means the power stayed on (USB: M5CoreInkSpecific::SetExternalPower; RTC INT or power button: PowerOffFailures).
+     */
+    void CheckWakeFromPowerOff();
 } // namespace M5StackCoreInk

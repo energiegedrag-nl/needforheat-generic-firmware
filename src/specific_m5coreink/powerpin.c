@@ -16,6 +16,13 @@ void powerpin_set() {
 
     // turn battery power on
     gpio_set_level(GPIO_NUM_12, 1);
+
+    // After the deep sleep that follows a power-off (the power stayed, e.g. USB): release the pads held low during it.
+    // GPIO12 now follows the level set above; GPIO1 goes back to UART0 TX for the serial log.
+    gpio_hold_dis(GPIO_NUM_12);
+    gpio_hold_dis(GPIO_NUM_1);
+    gpio_deep_sleep_hold_dis();
+    powerpin_restore_console();
 }
 
 // reset powerpin

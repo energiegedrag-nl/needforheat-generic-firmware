@@ -1295,6 +1295,7 @@ namespace GenericESP32Firmware
 
         // Resting voltage before Wi-Fi is on: the best estimate of the charge (BatteryMonitor).
         M5CoreInkSpecific::BatteryAtBoot();
+        M5StackCoreInk::CheckWakeFromPowerOff();
 
         // Safety net on battery. The next round's alarm used to be set only at the end of a round, just before the
         // power-off; a start that hung or restarted before that (a crash, the scheduler's task timeout, a voltage dip)
