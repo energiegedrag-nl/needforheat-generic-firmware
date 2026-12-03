@@ -21,6 +21,7 @@
 #include <specific_m5coreink/rtc.h>
 #include <util/screen.hpp>
 #include <scheduler.hpp>
+#include <device_menu.hpp>
 #include <util/round_trace.hpp>
 
 constexpr const char *TAG = "Scheduler";
@@ -44,6 +45,9 @@ constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 // Deep sleep after a power-off (see WaitUntilNextTaskTime): wake this much before the next round when the power stayed.
 constexpr int64_t DEEP_SLEEP_EARLY_s = 5;
 constexpr uint32_t DEEP_SLEEP_MAGIC = 0x4E464844; // "NFHD"
+
+// Dial in use: stay on until this long after the last turn or press, then the overview and the power-off.
+constexpr int DIAL_IDLE_s = 30;
 
 namespace
 {
@@ -113,8 +117,48 @@ namespace M5StackCoreInk
         }
     }
 
+    /**
+     * Before a power-off: wait while the dial is in use, until DIAL_IDLE_s after the last turn or press (each one
+     * extends it), then close the menu so the overview is on the screen. Before 4-12-2026 the module switched off right
+     * after its round, also with the menu open: it was gone halfway the menu, with the menu left on the e-ink.
+     *
+     * @returns true when there is no power-off now: "Nu meten" was chosen meanwhile, or the dial was still in use
+     * when the next round was due. The scheduler then runs a round; after it this waits again.
+     */
+    bool WaitWhileDialInUse(time_t nextTaskTime_s)
+    {
+        while (true)
+        {
+            int since_s = DeviceMenu::SecondsSinceInput();
+            if (since_s >= DIAL_IDLE_s)
+                break;
+            time_t untilNext_s = nextTaskTime_s - time(nullptr);
+            if (untilNext_s <= DIAL_IDLE_s - since_s)
+            {
+                // The next round comes first: stay on until it (menu as it is), it waits again after its tasks.
+                if (untilNext_s > 0)
+                    Scheduler::DelayOrRunNow(Delay::Seconds(untilNext_s));
+                return true;
+            }
+            ESP_LOGI(TAG, "Dial used %d s ago: switching off in %d s at the earliest.", since_s, DIAL_IDLE_s - since_s);
+            if (Scheduler::DelayOrRunNow(Delay::Seconds(DIAL_IDLE_s - since_s)))
+                return true;
+        }
+        if (DeviceMenu::IsOpen())
+        {
+            ESP_LOGI(TAG, "Closing the menu before switching off.");
+            DeviceMenu::Close();
+            for (int i = 0; i < 100 && DeviceMenu::IsOpen(); i++)
+                vTaskDelay(Delay::MilliSeconds(100)); // the menu task draws the overview, then clears IsOpen()
+        }
+        return false;
+    }
+
     void WaitUntilNextTaskTime(time_t nextTaskTime_s)
     {
+        if (WaitWhileDialInUse(nextTaskTime_s))
+            return;
+
         // Calculate remaining time until nextTaskTime_s.
         time_t inactiveTime_s = nextTaskTime_s - time(nullptr);
 
