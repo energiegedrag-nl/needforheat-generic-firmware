@@ -13,6 +13,7 @@
 
 #include <generic_esp_32.hpp>
 #include <persistent_store.hpp>
+#include <util/nvs.hpp>
 #include <util/upload_policy.hpp>
 
 constexpr const char *TAG = "Secure upload";
@@ -38,8 +39,25 @@ namespace SecureUpload
 
 	namespace
 	{
-		/** Time of the last successful upload in this boot (0: none yet). */
+		constexpr const char *NVS_NAMESPACE = "twomes_storage";
+		// Time of the last successful upload, kept across power-offs: on battery the CoreInk switches off between
+		// rounds and uploads once per few hours (UploadPolicy::IsUploadDue). One write per upload moment, about 8 a
+		// day: next to the per-round NVS writes (round breadcrumbs) this adds about 1 %.
+		constexpr const char *NVS_KEY_LAST_UPLOAD = "last_upload";
+
+		/** Time of the last successful upload (0: none yet); read from NVS once (LoadLastUpload). */
 		time_t s_lastSuccessfulUpload = 0;
+		bool s_lastUploadLoaded = false;
+
+		void LoadLastUpload()
+		{
+			if (s_lastUploadLoaded)
+				return;
+			s_lastUploadLoaded = true;
+			uint32_t stored = 0;
+			if (s_lastSuccessfulUpload == 0 && NVS::Get(NVS_NAMESPACE, NVS_KEY_LAST_UPLOAD, stored) == ESP_OK)
+				s_lastSuccessfulUpload = static_cast<time_t>(stored);
+		}
 		volatile int s_lastStatusCode = 0;
 
 		/**
@@ -175,15 +193,27 @@ namespace SecureUpload
 
 	time_t Queue::LastSuccessfulUpload() const
 	{
+		LoadLastUpload();
 		return s_lastSuccessfulUpload;
 	}
 
 	void Queue::Upload()
 	{
+		// On battery between upload moments: the measurements wait in the persistent buffer (TODO #batch).
+		if (GenericESP32Firmware::UploadDeferred())
+		{
+			ESP_LOGI(TAG, "No upload this round (on battery, next upload moment later); %u waiting.",
+					 static_cast<unsigned>(PersistentStore::GetInstance().Pending()));
+			return;
+		}
+		LoadLastUpload();
+		time_t before = s_lastSuccessfulUpload;
 		// After a Wi-Fi outage a device that stays on has to connect again itself (it gave up after 10 retries).
 		GenericESP32Firmware::EnsureWifi();
 		UploadPersistent();
 		UploadMemory();
+		if (s_lastSuccessfulUpload != before && s_lastSuccessfulUpload > 0)
+			NVS::Set(NVS_NAMESPACE, NVS_KEY_LAST_UPLOAD, static_cast<uint32_t>(s_lastSuccessfulUpload));
 	}
 
 	void Queue::UploadPersistent()

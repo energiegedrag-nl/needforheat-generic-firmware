@@ -1,6 +1,7 @@
 #include <device_menu.hpp>
 
 #include <atomic>
+#include <climits>
 
 #include <driver/gpio.h>
 #include <esp_log.h>
@@ -57,6 +58,8 @@ namespace DeviceMenu
         EventGroupHandle_t s_events = nullptr;
         State s_state = State::Idle;
         std::atomic<bool> s_open{false};
+        std::atomic<TickType_t> s_lastInputTick{0};
+        std::atomic<bool> s_hadInput{false};
         bool s_started = false;
         int s_highlight = 1;
 
@@ -81,10 +84,29 @@ namespace DeviceMenu
         void OnTimeout() { SetBits(EV_CLOSE); }
         Timer::Timer s_timer("DeviceMenu", OnTimeout, Timer::Timeout::MINUTE * 2);
 
+        /** A turn or press of the dial: the CoreInk on battery stays on for a while after it (SecondsSinceInput). */
+        void NoteInput()
+        {
+            s_lastInputTick = xTaskGetTickCount();
+            s_hadInput = true;
+        }
+
         // Button callbacks run in the button task: only signal the menu task.
-        void Up() { SetBits(EV_UP); }
-        void Press() { SetBits(EV_PRESS); }
-        void Down() { SetBits(EV_DOWN); }
+        void Up()
+        {
+            NoteInput();
+            SetBits(EV_UP);
+        }
+        void Press()
+        {
+            NoteInput();
+            SetBits(EV_PRESS);
+        }
+        void Down()
+        {
+            NoteInput();
+            SetBits(EV_DOWN);
+        }
         void HoldToRestart() { SetBits(EV_RESTART); }
 
         Screen &Display() { return Screen::Instance(); }
@@ -95,12 +117,12 @@ namespace DeviceMenu
             if (s_state == State::Submenu && s_submenu.close)
                 s_submenu.close();
             s_state = State::Idle;
-            s_open = false;
             s_timer.Stop();
             Display().CloseMenu();
             if (fullRefresh)
                 Display().Clear();
             GenericESP32Firmware::RefreshStatus();
+            s_open = false; // only now: a power-off that waits for IsOpen() finds the overview drawn
         }
 
         void DrawMain()
@@ -429,6 +451,13 @@ namespace DeviceMenu
     {
         return s_open;
     }
+
+    int SecondsSinceInput()
+    {
+        if (!s_hadInput)
+            return INT_MAX;
+        return static_cast<int>((xTaskGetTickCount() - s_lastInputTick.load()) / configTICK_RATE_HZ);
+    }
 } // namespace DeviceMenu
 #else  // not M5STACK_COREINK: no dial, no menu
 namespace DeviceMenu
@@ -440,5 +469,6 @@ namespace DeviceMenu
     void SubmenuDone() {}
     void Close() {}
     bool IsOpen() { return false; }
+    int SecondsSinceInput() { return INT_MAX; }
 } // namespace DeviceMenu
 #endif // M5STACK_COREINK
