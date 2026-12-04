@@ -1452,7 +1452,12 @@ namespace GenericESP32Firmware
         // Any other start (power button, reset, flashing, plugging in) fetches the info page and measures at once, so
         // the overview is back within a minute instead of at the next interval (up to 10 minutes of "wait"). Right
         // after pairing the "Koppelen" steps stay until the first measurement, which PostProvisioning sends.
-        const bool scheduledRound = rtc_woken_by_alarm();
+        // On USB the power stays through the power-off and the module sleeps instead; its timer wakes it a few seconds
+        // before the next round. That start is a scheduled round too: the scheduler runs it at its time. Counted as a
+        // start by hand it ran an extra round right before the real one (4-12-2026).
+        const bool timerWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+        const bool scheduledRound = rtc_woken_by_alarm() || timerWake;
         // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu, not for a
         // round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
         // phone). "Nu meten" in the menu still measures; the next round comes at its time.
