@@ -52,6 +52,13 @@ namespace M5StackCoreInk
     [[noreturn]] void SwitchOff();
 
     /**
+     * Off for delay_s, outside a round (activation retry): call with the RTC alarm set and the screen prepared. Cuts
+     * the power and lands in deep sleep with GPIO1 and GPIO12 held low; on external power the timer wakes it (a
+     * restart). Does not return.
+     */
+    [[noreturn]] void PowerOffFor(uint32_t delay_s);
+
+    /**
      * Call first thing at start, before powerpin_set(): after SwitchOff() with the power still there. Button still
      * held: sleep a little longer, releasing it cuts the power. External power (USB): stay asleep until the power
      * button (the start then counts as one by hand). Returns only when the module is to start.

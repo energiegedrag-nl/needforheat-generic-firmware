@@ -154,9 +154,19 @@ namespace M5StackCoreInk
     void SwitchOff()
     {
         ESP_LOGI(TAG, "Switching off until the power button.");
+        // Recorded as an end, so the next start does not report the previous round as ended early (prev_round_stage).
+        RoundTrace::Mark(RoundTrace::SwitchedOff);
         powerpin_reset();
         s_switchOffMagic = SWITCH_OFF_CHECK_MAGIC;
         SleepWithPowerReleased(SWITCH_OFF_CHECK_s, false);
+    }
+
+    void PowerOffFor(uint32_t delay_s)
+    {
+        ESP_LOGI(TAG, "Powering off for %lu s.", static_cast<unsigned long>(delay_s));
+        RoundTrace::Mark(RoundTrace::PoweringOff);
+        powerpin_reset();
+        SleepWithPowerReleased(delay_s, false);
     }
 
     void ContinueSwitchOff()

@@ -146,6 +146,8 @@ namespace GenericESP32Firmware
         static volatile bool s_preActionRunning = false;
         static volatile TickType_t s_preConfirmUntil = 0; // confirmation possible until this tick; 0: not asked
         static volatile bool s_preAskShown = false;      // the countdown task of the question is running
+        static volatile bool s_dialHintShown = false;    // "Nog niet gekoppeld" is on the screen (dial before pairing)
+        constexpr int DIAL_HINT_S = 15;
         static std::string s_provisioningQrPayload;
         constexpr int PRE_ACTION_CONFIRM_S = 30;
 #endif // M5STACK_COREINK
@@ -1070,10 +1072,49 @@ namespace GenericESP32Firmware
             }
         }
 
-        /** Dial turned down: confirms, if asked within the last 30 s. */
+        /** Shows the hint for DIAL_HINT_S, then the provisioning QR code again (unless something else took over). */
+        void DialHintTask(void *)
+        {
+            std::vector<std::string> paragraphs{"Scan eerst de QR-code met de app: die koppelt de module.",
+                                                "Daarna opent het wieltje het menu."};
+            if (s_preAction.run != nullptr)
+                paragraphs.push_back("Of houd het wieltje 5 s ingedrukt: " + s_preAction.title + ".");
+            Screen::Instance().DisplayMessage("Nog niet gekoppeld", paragraphs, "");
+            constexpr int POLL_MS = 100;
+            for (int waited = 0; waited < DIAL_HINT_S * 1000; waited += POLL_MS)
+            {
+                if (!s_provisioningScreen || s_preActionRunning || s_preAskShown || s_appConnectedShown)
+                    break;
+                vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+            }
+            if (s_provisioningScreen && !s_preActionRunning && !s_preAskShown && !s_appConnectedShown)
+                ShowProvisioningQR();
+            s_dialHintShown = false;
+            vTaskDelete(nullptr);
+        }
+
+        /**
+         * The dial before pairing: it has no menu yet, and before 5-12-2026 turning or pressing it did nothing, which
+         * looked like a broken module. Now a short hint, then the QR code again.
+         */
+        void DialHint()
+        {
+            if (!s_provisioningScreen || s_preActionRunning || s_preAskShown || s_appConnectedShown || s_dialHintShown)
+                return;
+            s_dialHintShown = true;
+            if (xTaskCreatePinnedToCore(DialHintTask, "DialHint", 4096, nullptr, 2, nullptr, APP_CPU_NUM) != pdPASS)
+                s_dialHintShown = false;
+        }
+
+        /** Dial turned down: confirms, if asked within the last 30 s; otherwise the hint. */
         void PreActionConfirm()
         {
-            if (!s_provisioningScreen || s_preActionRunning || s_preConfirmUntil == 0 ||
+            if (s_preConfirmUntil == 0)
+            {
+                DialHint();
+                return;
+            }
+            if (!s_provisioningScreen || s_preActionRunning ||
                 static_cast<int32_t>(s_preConfirmUntil - xTaskGetTickCount()) < 0)
                 return;
             s_preConfirmUntil = 0;
@@ -1084,9 +1125,7 @@ namespace GenericESP32Firmware
 
         void StartPreProvisioningButtons()
         {
-            if (s_preAction.run == nullptr)
-                return;
-            for (auto pin : {GPIO_NUM_38, GPIO_NUM_39})
+            for (auto pin : {GPIO_NUM_37, GPIO_NUM_38, GPIO_NUM_39})
             {
                 gpio_config_t config = {};
                 config.intr_type = GPIO_INTR_NEGEDGE;
@@ -1094,9 +1133,11 @@ namespace GenericESP32Firmware
                 config.pin_bit_mask = 1ULL << pin; // GPIO 38/39: input-only, external pull-ups on the CoreInk
                 gpio_config(&config);
             }
-            // Long press (5 s) on the dial asks; a short turn down confirms. After provisioning the presence menu
-            // (if any) registers these pins again and takes over.
-            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_38, "Pre-provisioning action", 0, nullptr, PreActionAsk, 5);
+            // Any turn or short press shows the hint. With a pre-provisioning action a long press (5 s) asks and a
+            // turn down confirms. After provisioning the menu registers these pins again and takes over.
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_37, "Pre-provisioning hint", 0, DialHint, nullptr);
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_38, "Pre-provisioning action", 0, DialHint,
+                                                   s_preAction.run != nullptr ? PreActionAsk : nullptr, 5);
             Buttons::ButtonPressHandler::AddButton(GPIO_NUM_39, "Pre-provisioning confirm", 0, PreActionConfirm, nullptr);
         }
 #endif // M5STACK_COREINK
@@ -1338,14 +1379,14 @@ namespace GenericESP32Firmware
             rtc_set_alarm(time(nullptr) + delay_s);
             vTaskDelay(Delay::MilliSeconds(250));
             Screen::Instance().PrepareForPowerOff();
-            powerpin_reset();
-            // Still running: USB power keeps the CoreInk on. Wait instead.
-            vTaskDelay(Delay::MilliSeconds(500));
-            powerpin_restore_buttons();
-            powerpin_restore_console();
-#endif // M5STACK_COREINK
+            // Off like after a round (deep sleep, GPIO1 and GPIO12 held low): until 5-12-2026 it stayed awake and gave
+            // GPIO1 back to the UART after 500 ms, which could latch the power on through the CH9102 on battery. On
+            // battery the RTC alarm switches it on again; on USB the timer wakes it.
+            M5StackCoreInk::PowerOffFor(delay_s);
+#else
             vTaskDelay(Delay::Seconds(delay_s));
             esp_restart();
+#endif // M5STACK_COREINK
         }
 
         /**
