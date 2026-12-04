@@ -1337,6 +1337,24 @@ namespace GenericESP32Firmware
             vTaskDelay(Delay::Seconds(delay_s));
             esp_restart();
         }
+
+        /**
+         * The dial: the menu (Status, Batterij, Nu meten, Wifi opnieuw, ...) and, with presence detection, its
+         * "Smartphones" list. Once per start: after a wheel wake early, before Wi-Fi; otherwise after activation.
+         */
+        void StartDial()
+        {
+            static bool started = false;
+            if (started)
+                return;
+            started = true;
+#ifdef M5STACK_COREINK
+            DeviceMenu::Start();
+#endif // M5STACK_COREINK
+#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+            ControlPanel::initialzeButtons();
+#endif // CONFIG_TWOMES_PRESENCE_DETECTION
+        }
     } // namespace
 
     void SetShortName(const std::string &shortName)
@@ -1404,6 +1422,19 @@ namespace GenericESP32Firmware
             }
             RoundTrace::ArmWatchdog(START_WATCHDOG_S);
         }
+
+        // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu only, not
+        // for a round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of
+        // pairing a phone). Open the menu now, before Wi-Fi and activation: after them it took seconds (4-12-2026).
+        // "Nu meten" in the menu still measures; the next round comes at its time.
+        const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && !GetBearer().empty();
+        if (wheelWake)
+        {
+            ESP_LOGI(TAG, "Woken by the wheel press: opening the menu.");
+            StartDial();
+            DeviceMenu::Open();
+        }
 #endif // M5STACK_COREINK
 
         auto err = InitializeWireless();
@@ -1438,13 +1469,7 @@ namespace GenericESP32Firmware
         if (GetBearer().empty())
             HandleActivationFailure(); // does not return
 
-#ifdef M5STACK_COREINK
-        // The dial menu (Status, Batterij, Nu meten, Wifi opnieuw, ...); presence detection adds "Smartphones".
-        DeviceMenu::Start();
-#endif // M5STACK_COREINK
-#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
-        ControlPanel::initialzeButtons();
-#endif // CONFIG_TWOMES_PRESENCE
+        StartDial(); // done already after a wheel wake
 
 #ifdef M5STACK_COREINK
         // On battery the module is off between rounds and the RTC alarm switches it on for the next one. Such a start
@@ -1458,20 +1483,10 @@ namespace GenericESP32Firmware
         const bool timerWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
                                esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
         const bool scheduledRound = rtc_woken_by_alarm() || timerWake;
-        // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu, not for a
-        // round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
-        // phone). "Nu meten" in the menu still measures; the next round comes at its time.
-        const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
-                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0;
         if (!scheduledRound && !wheelWake)
             RefreshInfoURL();
         Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        if (wheelWake && !s_pairingShown)
-        {
-            ESP_LOGI(TAG, "Woken by the wheel press: opening the menu.");
-            DeviceMenu::Open();
-        }
-        else if (!s_pairingShown && !scheduledRound)
+        if (!s_pairingShown && !scheduledRound && !wheelWake)
         {
             Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
@@ -1698,17 +1713,103 @@ namespace GenericESP32Firmware
         bool s_haveStatus = false;
 
         void DrawStatus(Screen::Status status, time_t measured);
+
+        // The last overview, kept through deep sleep (on USB the module sleeps between rounds; RTC memory stays). A
+        // wake by the wheel press does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
+        // the module had just been paired (4-12-2026). Fields joined by SEP; cleared at a power-on (not on battery,
+        // where every start is a power-on and measures).
+        constexpr uint32_t SAVED_STATUS_MAGIC = 0x4E465353; // "NFSS"
+        constexpr char SAVED_STATUS_SEP = '\x1e';
+        RTC_DATA_ATTR uint32_t s_savedStatusMagic;
+        RTC_DATA_ATTR int64_t s_savedStatusTime;
+        RTC_DATA_ATTR char s_savedStatus[512];
+
+        void SaveStatus(const Screen::Status &status, time_t measured)
+        {
+            std::string text;
+            auto add = [&text](const std::string &field)
+            {
+                text += field;
+                text += SAVED_STATUS_SEP;
+            };
+            add(status.date);
+            add(status.wifiConnected ? "1" : "0");
+            add(status.badge);
+            add(status.device);
+            add(std::to_string(status.battery));
+            add(status.bigLabel);
+            add(status.bigValue);
+            add(status.bigUnit);
+            add(std::to_string(status.tiles.size()));
+            for (const auto &tile : status.tiles)
+            {
+                add(tile.first);
+                add(tile.second);
+            }
+            add(status.footerLeft);
+            add(status.footerRight);
+            if (text.size() >= sizeof(s_savedStatus))
+            {
+                s_savedStatusMagic = 0; // too long to keep: closing a menu after a wheel wake shows the fallback text
+                return;
+            }
+            std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
+            s_savedStatusTime = measured;
+            s_savedStatusMagic = SAVED_STATUS_MAGIC;
+        }
+
+        bool RestoreStatus(Screen::Status &status, time_t &measured)
+        {
+            if (s_savedStatusMagic != SAVED_STATUS_MAGIC)
+                return false;
+            s_savedStatus[sizeof(s_savedStatus) - 1] = '\0';
+            std::vector<std::string> fields;
+            std::string field;
+            for (const char *c = s_savedStatus; *c; c++)
+            {
+                if (*c == SAVED_STATUS_SEP)
+                {
+                    fields.push_back(field);
+                    field.clear();
+                }
+                else
+                    field += *c;
+            }
+            if (fields.size() < 11)
+                return false;
+            size_t i = 0;
+            status.date = fields[i++];
+            status.wifiConnected = fields[i++] == "1";
+            status.badge = fields[i++];
+            status.device = fields[i++];
+            status.battery = std::atoi(fields[i++].c_str());
+            status.bigLabel = fields[i++];
+            status.bigValue = fields[i++];
+            status.bigUnit = fields[i++];
+            size_t tiles = std::strtoul(fields[i++].c_str(), nullptr, 10);
+            if (fields.size() != 11 + 2 * tiles)
+                return false;
+            status.tiles.clear();
+            for (size_t t = 0; t < tiles; t++, i += 2)
+                status.tiles.emplace_back(fields[i], fields[i + 1]);
+            status.footerLeft = fields[i++];
+            status.footerRight = fields[i++];
+            measured = static_cast<time_t>(s_savedStatusTime);
+            return true;
+        }
     } // namespace
 
     void DisplayStatus(Screen::Status status)
     {
+        const time_t now = time(nullptr);
         {
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             s_lastStatus = status;
-            s_lastStatusTime = time(nullptr);
+            s_lastStatusTime = now;
             s_haveStatus = true;
+            SaveStatus(status, now);
         }
-        DrawStatus(status, time(nullptr));
+        DrawStatus(status, now);
     }
 
     void RefreshStatus()
@@ -1719,6 +1820,8 @@ namespace GenericESP32Firmware
         {
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             haveStatus = s_haveStatus;
+            if (!haveStatus && RestoreStatus(s_lastStatus, s_lastStatusTime))
+                haveStatus = s_haveStatus = true; // the overview from before the deep sleep (wheel wake on USB)
             if (haveStatus)
             {
                 status = s_lastStatus;
@@ -1731,10 +1834,13 @@ namespace GenericESP32Firmware
             return;
         }
 #ifdef M5STACK_COREINK
-        // No overview yet (just paired, first measurement not in): still leave the menu, or "terug" seems to do
-        // nothing.
-        Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
-                                {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
+        // No overview yet: still leave the menu, or "terug" seems to do nothing. "Gekoppeld" only right after pairing.
+        if (s_pairingShown)
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
+                                    {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
+        else
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Overzicht") : s_shortName,
+                                    {"Het overzicht verschijnt bij de volgende meting."}, "");
 #endif // M5STACK_COREINK
     }
 
