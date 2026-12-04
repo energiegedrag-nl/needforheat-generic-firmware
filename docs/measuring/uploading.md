@@ -1,28 +1,45 @@
 # Uploading
 
-All queued measurments will be uploaded to a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration) via the [NeedForHeat API](https://github.com/energiegedrag-nl/needforheat-server-api) when the [upload task](running-tasks.md#default-tasks) runs.
+The upload task sends the queued measurements to the NeedForHeat server the device was activated on, over HTTPS (the server certificate is checked against the ISRG Root X1 certificate built into the firmware), with the device's bearer token.
 
-In a single upload, one or more measurements for one or more properties can be uploaded. The payload of such an upload is a JSON-formatted string with the following structure:
+## Payload
 
-```json5 title="Example: JSON payload of a single heartbeat measurement upload"
+The firmware posts to `/v3/upload` (the prefix is `CONFIG_TWOMES_API_PREFIX`):
+
+```json title="Example: an upload with two measurements"
 {
-  "upload_time": "1622237550",
-  "property_measurements": [
-    {
-      "property_name": "heartbeat__0",
-      "measurements": [
-        {
-          "timestamp": "1622237550",
-          "value": "1"
-        }
-      ]
-    }
+  "device_time": 1733313600,
+  "measurements": [
+    { "property": { "name": "heartbeat" }, "time": 1733313600, "value": "1" },
+    { "property": { "name": "co2__ppm" },  "time": 1733313600, "value": "612" }
   ]
 }
 ```
 
-An upload consists of an `upload_time`, which indicates the [Unix timestamp](https://en.wikipedia.org/wiki/Unix_time) taken from the device clock of the measurement device just before it uploads the content, followed by array `property-measurements`, where each element consists of a `property_name` and an array `measurements`. Each measurement in this array needs to have a `timestamp` and a `value`. 
+`device_time` is the device clock just before the upload; each measurement has its own `time` (Unix time) and its value as formatted text. Measurements from the persistent buffer are sent in batches of 100 per request, at most 20 requests per upload moment, so a device catches up after a long outage without one huge request. A batch is only marked as sent on flash after the server confirmed it.
 
-<i>Currently, on battery-powerd measurement measurement devices that are completely powered down between measurement tasks, to prevent measurement data loss in the measurement queue, the upload task needs to run after each measurement task. This can be achieved by setting the upload task time equal to the greatest common denominator of all measurement tasks.
+The server's answer may contain the local time offset (`utc_offset_s`, `next_offset_change`, `next_utc_offset_s`): the CoreInk uses it for the clock times on its screen, so it follows daylight saving time without a time zone database on the device.
 
-> In a future version of the needforheat-generic-firmware library, we intend to add persistent memory support for the measurement queue. This would allow you to batch the measurement values and upload measurement values in the queue to the server much less often. This can help to extend the run time of battery-powered measurement devices. It also helps make the measurement devices more robust against intermittent loss of internet connectivity.
+## When the device uploads
+
+**On mains power** (USB) the device uploads every round.
+
+**On battery** Wi-Fi costs most of the energy of a round, so the device keeps measuring every round but uploads at the clock times of its *upload interval*: by default every 3 hours, at 00:00, 03:00, 06:00, … local time (`NFH_BATTERY_UPLOAD_INTERVAL_S`). The interval must be a whole number of hours that divides a day (1, 2, 3, 4, 6, 8, 12 or 24 h), so that the upload moments are the same clock times every day; any other value means an upload every round. It must match the `upload_schedule` of the data source type on the server (`0 */3 * * *` for 3 hours), which the app uses to tell participants when the next upload is due.
+
+Besides those moments the device uploads at once:
+
+* after a start by hand (the power button, a reset, *Nu meten* in the menu);
+* when it runs a firmware version the server has not heard of yet (so `booted_fw` arrives quickly);
+* when the persistent buffer is half full.
+
+**After a failed upload** (Wi-Fi up but the server unreachable, or an error from the server) the device tries again after 1, 2, 4, 8, … measurement rounds, but never later than the next regular upload moment. A Wi-Fi network that cannot be found is retried with growing pauses too. The device does not restart for either: it keeps measuring and sends everything once the connection is back. The CoreInk's screen shows the time of the last successful upload ("verstuurd 14:10", with the weekday when it was not today) or how many measurements are waiting.
+
+The device reports its measurement interval, upload interval and upload offset as `measurement_interval__s`, `upload_interval__s` and `upload_offset__s`; the [NeedForHeat app](https://github.com/energiegedrag-nl/needforheat-gearup-app) uses them to decide when a device is late. The offset (seconds after each clock time, to spread the uploads of many devices) is 0 for now.
+
+## The persistent buffer
+
+With an `nfhbuf` partition, every measurement is written to flash as soon as it is added to the queue: a power-loss-safe ring log (`FlashLog`, see `include/flash_log.hpp`) with a CRC per record, where a record is marked as sent only after the server confirmed it. The 128 KB partition of the living room module holds a few days of measurements.
+
+When uploads keep failing and the buffer fills up, the device thins out new measurements rather than losing everything after the trouble: from 75 % full it keeps the measurements of every 2nd round, from 87.5 % of every 4th round. Firmware versions, reported intervals and diagnostics are always kept. Only when the ring is completely full does it drop its oldest sector.
+
+Without an `nfhbuf` partition, measurements are kept in RAM until the next upload and are lost when the power goes; such a device should upload every round.

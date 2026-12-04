@@ -1,15 +1,7 @@
-# NeedForHeat presence detection library
-This library can be used to enable presence detection of occupants in a home in [NeedForHeat measurement devices](https://github.com/energiegedrag-nl/needforheat-generic-firmware), by detecting the presence of absence of their smartphones via Bluetooth.
+# NeedForHeat presence detection
+Presence detection counts the occupants of a home by checking, over Bluetooth, which registered smartphones are nearby. It is part of the [NeedForHeat generic firmware](https://github.com/energiegedrag-nl/needforheat-generic-firmware) and is enabled at build time with `CONFIG_TWOMES_PRESENCE_DETECTION`.
 
-## Table of contents
-* [General info](#general-info)
-* [Prerequisites](#prerequisites)
-* [Deploying](#deploying)
-* [Developing](#developing) 
-* [Features](#features)
-* [Status](#status)
-* [License](#license)
-* [Credits](#credits)
+How to use it (build flag, properties, registering smartphones in the device menu or in NVS): see [Presence detection](https://energiegedrag-nl.github.io/needforheat-generic-firmware/deploying/presence-detection/) in the documentation.
 
 ## General info
 Presence detection of home occupants helps the NeedForHeat research project in three ways:
@@ -29,48 +21,10 @@ We also considered using another approach, just listening for Bluetooth advertis
 
 So, ultimately, we chose the approach using targeted Bluetooth name requests to well-known smartphones of persons that gave consent for their presence to be tracked via their smartphone.
 
-## Prerequisites
-In addition to [prerequisites of NeedForHeat measurement devices in general](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/README.md#prerequisites), in the current version of the firmware, before [developing](#developing) and [deploying](#deploying), you need to obtain the static Bluetooth MAC addresses of the smartphones of the inhabitants of the home whose presence you want to detect. Currently, there is no automated support for this. Instructions:
-* on English Android devices, go to `Settings` > `System` (skip on some models) > `About Phone` > `Status`; the value can be read under `Bluetooth address` (at least, on Android 10, provided that Bluetooth is turned on);
-* on Dutch Android devices, go to `Instellingen` > `Systeem` (skip on some models) > `Info telefoon` > `Status`; the value can be read under `Bluetooth-adres` (at least, on Android 10, provided that Bluetooth is turned on);
-* on English iPhones, go to `Settings` > `General` > `About`; the value can be read under `Bluetooth` and copied via press-and-hold on the entry (at least, on iOS 12);
-* on Dutch iPhones, go to `Instellingen` > `Algemeen` > `Info`; the value can be read under `Bluetooth` and copied via press-and-hold on the entry (at least, on iOS 12).
-
-On all devices, the static Bluetooth MAC address is represented on the screen something like `1A:2B:C3:D4:5E:6F`, i.e. as six groups of two hexadecimal upper case digits, concatenated by colons. When in doubt: the letter `O` is never part of such an address; you're reading the digit `0`.
-
-## Deploying
-The current version of the presence-detection-enabled firmware requires that you add the list of static Bluetooth MAC addresses to detect the presence of during compilation. For more information, see the next section, [Developing](#developing).
-
-Deployment of binary releases can be done in the same way as other [NeedForHeat measurement devices](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/README.md#deploying).
-
-## Developing
-See [NeedForHeat measurement devices](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/README.md#developing).
-
-In addition, in the current version you have to make changes the source code.
-
-To enable presence detection library, before compiling the sources, make sure you have an uncommented line in the `CMakeLists.txt file` that reads 
-````shell
-add_compile_definitions(CONFIG_NFH_PRESENCE_DETECTION)
-```` 
-
-You also have to add the static Bluetooth addresses in the file `presence_detection.c` file. Change the entries in the `presence_addr_list`, add or remove entries if needed and be sure to change the value of `change presence_addr_count` correspondingly.
-
-## Features
-List of features ready and TODOs for future development. Ready:
-* scanning for well-known static Bluetooth addresses;
-* uploading presence data to [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration) via Wi-Fi.
-
-To-do:
-* provisioning of the account-specific list of static Bluetooth addresses during device preparation phase in the lab via a file on non-volatile device storage (most likely, SPIFFS), which is read by the firmware at startup;
-* provisioning of the account-specific list of static Bluetooth addresses during device provisioning phase in the home via an API-call.  
-
 ## Status
-Project is: _in progress_
-
-## License
-See [NeedForHeat measurement devices](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/README.md#license).
+Ready and field tested on the M5Stack CoreInk. Open work: see [TODO.md](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md#presence-other).
 
 ## Credits
-See [NeedForHeat measurement devices](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/README.md#credits).
+See the [README](https://github.com/energiegedrag-nl/needforheat-generic-firmware#credits) of the generic firmware.
 
 This work was inspired by the [monitor](https://github.com/andrewjfreyer/monitor) program for Raspberry Pi, by Andrew J Freyer.

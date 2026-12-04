@@ -1,23 +1,12 @@
-# Testing NeedForHeat provisoning
+# Testing provisioning
 
-To test NeedForHeat provisioning fully, you should: 
+Test provisioning end to end with:
 
-- use a test instance of the [NeedForHeat API](https://github.com/energiegedrag-nl/needforheat-server-api) connected with a test instance of a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration); 
-- compile firmware using swiches that target a test version of the [NeedForHeat API](https://github.com/energiegedrag-nl/needforheat-server-api) connected with a test instance of a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration);
-- [prepare a test device](../deploying/device-preparation.md);
-- perform device provisioning with a test version of the NeedForHeat WarmteWachter app (see below).
+* a test server (`api.tst.energiegedrag.nl`, or your own), with the device type of your firmware and a campaign whose data source list contains it;
+* a firmware build that lists the test server in `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES` (or has it built in);
+* a test build of the [NeedForHeat app](https://github.com/energiegedrag-nl/needforheat-gearup-app) (its *Android APK* workflow builds an installable APK) and a test invitation from the Cockpit;
+* a freshly flashed device: flash with *erase* in the Cockpit's flash station, so that no old Wi-Fi credentials or tokens are left.
 
-> For a future version of the NeedForHeat [firmware](https://github.com/energiegedrag-nl/needforheat-generic-firmware), [API](https://github.com/energiegedrag-nl/needforheat-server-api), [server](https://github.com/energiegedrag-nl/needforheat-server-configuration) and [app](https://github.com/energiegedrag-nl/needforheat-gearup-app), we consider allowing the provisioning app to determine whether the (preconfigured) test server URI or production server URI is targeted. 
+Watch the serial monitor while you provision: the device logs each step (Bluetooth session, `nfh-config`, Wi-Fi, activation, first upload).
 
-## Testing device provisioning using WarmteWachter
-Use a test version of the [NeedForHeat WarmteWachter app](https://github.com/energiegedrag-nl/needforheat-gearup-app) to test the full NeedForHeat device installation flow, part of which is based on using Espressif Unified Provisioning. 
-
-## Testing device provisioning using a Unified Provisioning app
-Alternatively, you may use test apps that only support Wi-Fi provisioning using Espressif Unified Provisioning; these can be found at:
-
-* [Android Unified Provisioning app for BLE](https://play.google.com/store/apps/details?id=com.espressif.provble&hl=en&gl=US)
-* [Android Unified Provisioning app for SoftAP](https://play.google.com/store/apps/details?id=com.espressif.provsoftap&hl=en&gl=US)
-* [Apple Unified Provisioning app for BLE](https://apps.apple.com/us/app/esp-ble-provisioning/id1473590141)
-* [Apple Unified Provisioning app for SoftAP](https://apps.apple.com/us/app/esp-softap-provisioning/id1474040630)
-
-> Using one of the above Espressif Unified Provisioning apps, you cannot test NeedForHeat device provisioning fully: you can only test the Wi-Fi provisioning part.
+To test only the Wi-Fi part, Espressif's provisioning apps work too ([Android](https://play.google.com/store/apps/details?id=com.espressif.provble), [iOS](https://apps.apple.com/app/esp-ble-provisioning/id1473590141)): enter the proof of possession as a decimal number. They cannot choose a server or activate the device on the server.

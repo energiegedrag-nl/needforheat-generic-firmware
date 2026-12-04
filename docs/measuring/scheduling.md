@@ -1,135 +1,88 @@
 # Scheduling
 
-The needforheat-generic-firmware library has a scheduler to which measurement tasks can be added. The scheduler will then run the tasks according to each task's specified interval.
+The scheduler runs the tasks of your firmware in *rounds*: at each task time it starts every task that is due, waits until they are all done, and then waits for the next task time, switching the device off in between when that saves energy.
 
 ## Task time
 
-A task time indicates when a round of measurements should be initiated. We only provide support surrently for tasks that start at full minutes, i.e. when the seconds read `00`. For [Unix timestamps](https://en.wikipedia.org/wiki/Unix_time), this implies that the timestamp is divisible by 60. 
+Task times are whole multiples of a task's interval in Unix time, so a task with a 10-minute interval runs at minute 0, 10, 20, … of every hour, on every device at the same clock times. A round's task time is the *current task time*: [measurements](measuring.md#creating-and-timestamping-a-measurement) get it as their timestamp. `Scheduler::GetCurrentTaskTime()` returns it.
 
-### Current task time
+## Intervals
 
-The curent task time is the task time for the current round of measurements. 
+| Interval | Name |
+|---|---|
+| 1 minute | `MINUTES_1` |
+| 2 minutes | `MINUTES_2` |
+| 5 minutes | `MINUTES_5` |
+| 10 minutes | `MINUTES_10` |
+| 15 minutes | `MINUTES_15` |
+| 30 minutes | `MINUTES_30` |
+| 1 hour | `HOURS_1` |
+| 2 hours | `HOURS_2` |
+| 6 hours | `HOURS_6` |
+| 12 hours | `HOURS_12` |
+| 24 hours | `HOURS_24` |
+| 48 hours | `HOURS_48` |
+| 1 week | `WEEK_1` |
 
-### Next task time
+The shortest interval of the tasks without a [run condition](#run-conditions) is the device's *measurement interval* (`Scheduler::ShortestInterval()`, 600 s for the living room module). The device reports it as `measurement_interval__s`.
 
-The next task time is the earliest task time for all upcoming measurements according to their respective measurement intervals. Shortly after all mesurements that were started by the scheduler at the current task time are completed, the remaining time until the next task time is calculated. When using an [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk), it will turn itself off and restart using its internal RTC[^rtc] when remaining time is more than 2 minutes, to save battery power.
+Shorter intervals cost more energy: on battery, every round wakes the device, and its sensors need time to measure.
 
-[^rtc]: Real-time clock.
+## Adding tasks and starting the scheduler
 
-## Measurement intervals
-
-The scheduler runs any measurement task with a specified interval. The interval is used in a modulus operation, which means for example, that an interval of 10 minutes will run at minute `0, 10, 20, 30, 40 and 50` of every hour.
-
-The scheduler supports the following intervals:
-
-| Measurement interval   | Name       |
-|------------|------------|
-| 1 minute   | MINUTES_1  |
-| 2 minutes  | MINUTES_2  |
-| 5 minutes  | MINUTES_5  |
-| 10 minutes | MINUTES_10 |
-| 15 minutes | MINUTES_15 |
-| 30 minutes | MINUTES_30 |
-| 1 hour     | HOURS_1    |
-| 2 hours    | HOURS_2    |
-| 6 hours    | HOURS_6    |
-| 12 hours   | HOURS_12   |
-| 24 hours   | HOURS_24   |
-| 48 hours   | HOURS_48   |
-| 1 week     | WEEKS_1    |
-
-> Using shorter intervals consume more energy and will shorten the run time of battery-operated measuement devices. Some easurement devices can be powered off in between measurement tasks, in order to energy. For such devices, we calsulate a `POWER_OFF_THRESHOLD_s` value. After all measurements for the current task time are one, if the remaining time until the next task time is below the  `POWER_OFF_THRESHOLD_s`, such a device will not turn off, since the additional energy required to boot no longer outweighs the saved energy to power off the system. For an [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk) device, this threshold lies betweeen 1 and 2 minutes.
-
-## Add a task to the scheduler
-
-A measurement task can be added to the scheduler as follows:
-
-```cpp title="Example: adding a task to the scheduler"
+```cpp title="Adding a task and starting the scheduler"
 #include <scheduler.hpp>
 
-Scheduler::AddTask(ExampleTask, // (1)!
-	               "Example task", // (2)!
-	               4096, // (3)!
-	               nullptr, // (4)!
-	               1, // (5)!
-	               Scheduler::Interval::MINUTES_10); // (6)!
-```
+Scheduler::AddTask(ExampleTask,      // (1)!
+                   "Example task",   // (2)!
+                   4096,             // (3)!
+                   nullptr,          // (4)!
+                   1,                // (5)!
+                   Scheduler::Interval::MINUTES_10); // (6)!
 
-1. Task function.
-2. Task name.
-3. Stack size.
-4. Parameters passed into task.
-5. Priority.
-6. Interval.
-
-## Start the scheduler
-
-After all the measurement tasks are added to the scheduler, the scheduler can be started:
-
-```cpp title="Example: atarting the scheduler"
-#include <scheduler.hpp>
-
+GenericESP32Firmware::Initialize(DEVICE_TYPE_NAME);
 Scheduler::Start();
 ```
 
+1. Task function (see [measurement tasks](running-tasks.md)).
+2. Task name: unique; also used by `GetTask` and `SetRunCondition`.
+3. Stack size in bytes.
+4. Parameters for the task (`Scheduler::GetParams(taskInfo)`).
+5. FreeRTOS priority.
+6. Interval.
+
+Add all tasks before `Scheduler::Start()`. On the CoreInk, the device measures at once after the power button, a reset or flashing, and then follows the task times.
+
+## Run conditions
+
+A task can get a function that decides per round whether it runs, instead of its interval:
+
+```cpp
+Scheduler::SetRunCondition("Upload task", GenericESP32Firmware::UploadDueThisRound);
+```
+
+The generic upload task uses this to upload at the clock times of the upload schedule on battery and every round on mains power (see [Uploading](uploading.md#when-the-device-uploads)). `Scheduler::RunsThisRound(name, time)` tells whether a task will run in a round, so that code before the round (such as starting Wi-Fi) can skip work that is not needed.
+
+## Measuring now
+
+`Scheduler::RequestRunNow()` runs all tasks at once, without waiting for the next task time; the CoreInk's device menu uses it for *Nu meten*. If a round is running, the next round starts right after it. The regular task times do not change.
+
+## Between rounds
+
+What the device does until the next task time depends on the board:
+
+* **ESP32DEV**: it stays on and waits.
+* **M5Stack CoreInk** (`M5STACK_COREINK`): when the next round is more than about 10 seconds away, it sets the alarm of its real-time clock (BM8563) to the next task time, lets the screen finish, and cuts its own power (GPIO12 low). On battery the device is then really off and draws almost nothing; the clock alarm switches it on again for the next round. When something keeps the power on (USB), the ESP32 goes into deep sleep instead: a timer wakes it shortly before the next round, and a press on the dial wakes it to open the device menu.
+
+The CoreInk also guards its rounds: a safety alarm is set at the start of each round, so a hang cannot leave it off for good, and a round that does not finish in time restarts the device, which then reports the stage it got stuck in as `prev_round_stage`.
+
 ## Scheduler API
 
-Besides adding a measurement task to the scheduler and starting the scheduler, the scheduler exposes some useful functions that measurement tasks can use.
-
-### `Scheduler::GetName(taskInfo)`
-
-This returns a string with the task name given to it when it was added to the scheduler.
-
-```cpp title="Example: get the task name from the scheduler"
-#include <scheduler.hpp>
-
-auto taskName = Scheduler::GetName(taskInfo);
-ESP_LOGD(taskName.c_str(), "This is a log message with my task name.");
-```
-
-### `Scheduler::GetParams(taskInfo)`
-
-This returns a void pointer with the parameters that were passed when the task was added to the scheduler.
-
-```cpp title="Example: get the task parameters from the scheduler"
-#include <scheduler.hpp>
-
-void* params = Scheduler::GetParams(taskInfo);
-int testNumber = (int)params;
-```
-
-### `Scheduler::GetParams<T>(taskInfo)`
-
-This returns a type T with the parameters that were passed when the task was added to the scheduler. No need to cast it yourself.
-
-```cpp title="Example: get the task parameters from the scheduler without needing to cast"
-#include <scheduler.hpp>
-
-auto testNumber = Scheduler::GetParams<int>(taskInfo); // (1)!
-```
-
-1. `testNumber` type will be an `int` since that is the type used in the template parameter of `Scheduler::GetParams<T>()`.
-
-### `Scheduler::GetID(taskInfo)`
-
-This returns the ID of the task that was automatically given to it by the scheduler.
-
-```cpp title="Example: get the task ID from the scheduler"
-#include <scheduler.hpp>
-
-auto id = Scheduler::GetParams<int>(taskInfo);
-```
-
-### `Scheduler::WaitForOtherTasks(taskInfo)`
-
-This will block the current task until all other tasks are finished.
-
-```cpp title="Example: wait for all other tasks to finish"
-#include <scheduler.hpp>
-
-Scheduler::WaitForOtherTasks(taskInfo);
-
-ESP_LOGD(TAG, "I am the last task that is running."); // (1)!
-```
-
-1. This will only run when the other tasks are finished.
+| Function | Use |
+|---|---|
+| `Scheduler::GetName(taskInfo)` | name of the running task |
+| `Scheduler::GetParams(taskInfo)`, `GetParams<T>(taskInfo)` | parameters given to `AddTask` |
+| `Scheduler::GetID(taskInfo)` | id of the running task |
+| `Scheduler::WaitForOtherTasks(taskInfo)` | block until the other tasks of this round are done (the upload task uses this to upload last) |
+| `Scheduler::RequestRestart()` | restart once the round is done |
+| `Scheduler::RunAll()` | run all tasks once and wait (tests) |

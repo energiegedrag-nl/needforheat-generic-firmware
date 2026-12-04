@@ -1,7 +1,7 @@
 # Site information
 site_name: needforheat-generic-firmware library documentation
 site_description: Documentation for the NeedForHeat generic firmware library.
-site_url: https://energietransitie.github.io/needforheat-generic-firmware
+site_url: https://energiegedrag-nl.github.io/needforheat-generic-firmware
 
 # Repository
 repo_url: https://github.com/energiegedrag-nl/needforheat-generic-firmware
@@ -54,24 +54,20 @@ nav:
     - Using the library in a new project: starting/new-project.md
     - Using the library in an existing project: starting/existing-project.md
   - Measuring:
-    - Adding measurements : measuring/measuring.md
+    - Adding measurements: measuring/measuring.md
     - Scheduling: measuring/scheduling.md
-    - Running measurement tasks: measuring/running-tasks.md
-    - Uploading: measuring/uploading.md    
-  - Documenting:
-    - Generic library: documenting/generic-library.md
-    - Device installation manual: documenting/installation-manual.md
-    - Device info page: documenting/device-info.md
-  - Releasing:
-    - Building: releasing/building.md
-    - Releasing: releasing/releasing.md
-    - Securing the bootloader: releasing/secure-boot-bootloader.md
-    - Securing firmware: releasing/secure-boot-firmware.md
-  - Deploying:
-    - Prerequisites: deploying/prerequisites.md
-    - Preparing devices: deploying/device-preparation.md
-    - Configuring presence detection: deploying/configuring-presence-detection.md
+    - Measurement tasks: measuring/running-tasks.md
+    - Uploading: measuring/uploading.md
+  - Testing: testing.md
   - Provisioning:
     - Overview: provisioning/overview.md
     - Testing: provisioning/testing.md
-
+  - Releasing:
+    - Building: releasing/building.md
+    - Releasing: releasing/releasing.md
+  - Deploying:
+    - Deploying devices: deploying/index.md
+    - Presence detection: deploying/presence-detection.md
+  - Documenting:
+    - Manuals: documenting/manuals.md
+    - This documentation: documenting/generic-library.md
