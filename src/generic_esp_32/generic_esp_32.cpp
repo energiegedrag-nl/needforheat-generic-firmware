@@ -247,7 +247,9 @@ namespace GenericESP32Firmware
         // Not a global reference to Screen::Instance(): that would build the screen (LovyanGFX init, vTaskDelay) during
         // static initialisation, before the FreeRTOS scheduler runs, and crash at boot on ESP-IDF 6.
 
-        static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S);
+        void ShowSwitchedOffScreen(); // the provisioning QR code marked "Uit", when it is on the screen
+        static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S,
+                                                                    ShowSwitchedOffScreen);
 
         static std::string s_provisioningSsid;
         static bool s_appConnectedShown = false; // "1 van 3" shown after the app connected
@@ -357,16 +359,10 @@ namespace GenericESP32Firmware
                 ShowProvisioningQR(false);
             }
 
-            // Let the refresh finish and power the panel down before the power is cut.
+            // Let the refresh finish and power the panel down before the power is cut; then off, also on USB (asleep
+            // until the power button).
             Screen::Instance().PrepareForPowerOff();
-            powerpin_reset();
-
-            // Still running: USB keeps it on. Buttons and serial log back.
-            vTaskDelay(Delay::MilliSeconds(500));
-            powerpin_restore_buttons();
-            powerpin_restore_console();
-            if (bearer.empty() && s_provisioningScreen)
-                ShowProvisioningQR(true); // on USB it is still on
+            M5StackCoreInk::SwitchOff();
         }
 #endif // M5STACK_COREINK
 
@@ -1001,6 +997,12 @@ namespace GenericESP32Firmware
                                            esp_app_get_description()->version, poweredOn);
         }
 
+        void ShowSwitchedOffScreen()
+        {
+            if (s_provisioningScreen)
+                ShowProvisioningQR(false);
+        }
+
         void PreActionTask(void *)
         {
             s_powerOffTimeout.Cancel(); // the action may take long (e.g. half an hour outdoors)
@@ -1387,6 +1389,9 @@ namespace GenericESP32Firmware
     void Initialize(const std::string &deviceTypeName)
     {
 #ifdef M5STACK_COREINK
+        // Switched off on purpose with the power still there: back to sleep, before the power hold below.
+        M5StackCoreInk::ContinueSwitchOff();
+
         // The first thing we need to do is enable battery power,
         // otherwise booting by the RTC signal will not succeed.
         powerpin_set();

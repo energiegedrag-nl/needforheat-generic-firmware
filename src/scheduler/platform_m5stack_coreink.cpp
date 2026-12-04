@@ -10,6 +10,7 @@
 #include <esp_bt_main.h>
 #include <esp_wifi.h>
 #include <driver/gpio.h>
+#include <driver/rtc_io.h>
 #include <driver/uart.h>
 
 #include <freertos/FreeRTOS.h>
@@ -46,6 +47,11 @@ constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 constexpr int64_t DEEP_SLEEP_EARLY_s = 5;
 constexpr uint32_t DEEP_SLEEP_MAGIC = 0x4E464844; // "NFHD"
 
+// SwitchOff(): a short deep sleep to see whether the power went; then, on external power, asleep until the power button.
+constexpr uint64_t SWITCH_OFF_CHECK_s = 2;
+constexpr uint32_t SWITCH_OFF_CHECK_MAGIC = 0x4E46534F; // "NFSO"
+constexpr uint32_t SWITCH_OFF_ASLEEP_MAGIC = 0x4E465341; // "NFSA"
+
 // Dial in use: stay on until DeviceMenu::IdleBeforePowerOff_s() after the last turn or press (30 s, 2 min in the
 // smartphones list), then the overview and the power-off.
 
@@ -53,6 +59,26 @@ namespace
 {
     // Survives deep sleep, not a power cut: set just before the deep sleep that follows a power-off.
     RTC_NOINIT_ATTR uint32_t s_deepSleepMagic;
+    RTC_NOINIT_ATTR uint32_t s_switchOffMagic;
+
+    /** Deep sleep with GPIO1 and GPIO12 held low (no power hold, no TX into the CH9102). */
+    [[noreturn]] void SleepWithPowerReleased(uint64_t timer_s, bool powerButtonWakes)
+    {
+        gpio_hold_en(GPIO_NUM_1);
+        gpio_hold_en(GPIO_NUM_12);
+        gpio_deep_sleep_hold_en();
+        if (timer_s > 0)
+            esp_sleep_enable_timer_wakeup(timer_s * FACTOR_s_TO_uS);
+        if (powerButtonWakes)
+        {
+            // Only once the power is known to stay: a pull-up while the rail collapses can look like a press to the
+            // power switch (powerpin.c, buttons_float).
+            rtc_gpio_pullup_en(GPIO_NUM_27);
+            rtc_gpio_pulldown_dis(GPIO_NUM_27);
+            esp_sleep_enable_ext0_wakeup(GPIO_NUM_27, 0);
+        }
+        esp_deep_sleep_start();
+    }
 
     uint32_t s_powerOffFailures = 0;
     M5StackCoreInk::PowerOffDiagnostics s_lastDiagnostics;
@@ -125,6 +151,50 @@ namespace M5StackCoreInk
      * @returns true when there is no power-off now: "Nu meten" was chosen meanwhile, or the dial was still in use
      * when the next round was due. The scheduler then runs a round; after it this waits again.
      */
+    void SwitchOff()
+    {
+        ESP_LOGI(TAG, "Switching off until the power button.");
+        powerpin_reset();
+        s_switchOffMagic = SWITCH_OFF_CHECK_MAGIC;
+        SleepWithPowerReleased(SWITCH_OFF_CHECK_s, false);
+    }
+
+    void ContinueSwitchOff()
+    {
+        const uint32_t magic = s_switchOffMagic;
+        s_switchOffMagic = 0;
+        if (esp_reset_reason() != ESP_RST_DEEPSLEEP)
+            return;
+        if (magic == SWITCH_OFF_ASLEEP_MAGIC)
+        {
+            ESP_LOGI(TAG, "Switched on by the power button (was asleep on external power).");
+            return;
+        }
+        if (magic != SWITCH_OFF_CHECK_MAGIC)
+            return;
+
+        // Still powered after SwitchOff(). GPIO1 and GPIO12 are still held low from the sleep.
+        gpio_config_t config = {};
+        config.pin_bit_mask = 1ULL << GPIO_NUM_27;
+        config.mode = GPIO_MODE_INPUT;
+        config.pull_up_en = GPIO_PULLUP_ENABLE;
+        config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        config.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&config);
+        vTaskDelay(Delay::MilliSeconds(5));
+        const bool held = gpio_get_level(GPIO_NUM_27) == 0;
+        gpio_set_pull_mode(GPIO_NUM_27, GPIO_FLOATING);
+        if (held)
+        {
+            // The power button is still held, which holds the power: check again shortly; letting go cuts it.
+            s_switchOffMagic = SWITCH_OFF_CHECK_MAGIC;
+            SleepWithPowerReleased(1, false);
+        }
+        ESP_LOGI(TAG, "Switched off on external power: asleep until the power button.");
+        s_switchOffMagic = SWITCH_OFF_ASLEEP_MAGIC;
+        SleepWithPowerReleased(0, true);
+    }
+
     bool WaitWhileDialInUse(time_t nextTaskTime_s)
     {
         while (true)
