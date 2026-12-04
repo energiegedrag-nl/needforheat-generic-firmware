@@ -13,15 +13,15 @@
 
 // API path prefix of the NeedForHeat server. Default "/v3", the current server API.
 // Servers that still publish the device endpoints under /v2 can be reached with:
-//   build_flags = '-D CONFIG_TWOMES_API_PREFIX="/v2"'
-#ifndef CONFIG_TWOMES_API_PREFIX
-#define CONFIG_TWOMES_API_PREFIX "/v3"
+//   build_flags = '-D CONFIG_NFH_API_PREFIX="/v2"'
+#ifndef CONFIG_NFH_API_PREFIX
+#define CONFIG_NFH_API_PREFIX "/v3"
 #endif
-constexpr const char *ENDPOINT_VARIABLE_UPLOAD = CONFIG_TWOMES_API_PREFIX "/upload";
-constexpr const char *ENDPOINT_FIXED_INTERVAL_UPLOAD = CONFIG_TWOMES_API_PREFIX "/device/measurements/fixed-interval"; // Deprecated.
-constexpr const char *ENDPOINT_DEVICE_ACTIVATION = CONFIG_TWOMES_API_PREFIX "/device/activate";
+constexpr const char *ENDPOINT_VARIABLE_UPLOAD = CONFIG_NFH_API_PREFIX "/upload";
+constexpr const char *ENDPOINT_FIXED_INTERVAL_UPLOAD = CONFIG_NFH_API_PREFIX "/device/measurements/fixed-interval"; // Deprecated.
+constexpr const char *ENDPOINT_DEVICE_ACTIVATION = CONFIG_NFH_API_PREFIX "/device/activate";
 // The campaign's information page for the "Info" QR code (server: POST /device/info with the device token).
-constexpr const char *ENDPOINT_DEVICE_INFO = CONFIG_TWOMES_API_PREFIX "/device/info";
+constexpr const char *ENDPOINT_DEVICE_INFO = CONFIG_NFH_API_PREFIX "/device/info";
 
 namespace GenericESP32Firmware
 {
@@ -29,7 +29,7 @@ namespace GenericESP32Firmware
      * Initialize generic ESP32 firmware.
      *
      * The firmware enables provisioning with the 'warmtewachter' app
-     * and sending measurement data to the twomes backend API.
+     * and sending measurement data to the NeedForHeat server API.
      *
      * @param deviceTypeName Name of a valid device type.
      */
@@ -63,7 +63,7 @@ namespace GenericESP32Firmware
     /**
      * Configure the LED to blink when ResetWireless() is called.
      * 
-     * This function only needs to be called when using CONFIG_TWOMES_CUSTOM_GPIO.
+     * This function only needs to be called when using CONFIG_NFH_CUSTOM_GPIO.
      * The GPIO will NOT be configured for you.
      * 
      * @param gpioNum LED GPIO.
