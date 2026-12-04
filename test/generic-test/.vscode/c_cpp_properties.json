@@ -241,7 +241,6 @@
                 "CONFIG_TWOMES_PROV_TRANSPORT_BLE",
                 "CONFIG_TWOMES_STRESS_TEST",
                 "CONFIG_TWOMES_PRESENCE_DETECTION",
-                "CONFIG_TWOMES_TEST_SERVER",
                 "M5STACK_COREINK",
                 ""
             ],
