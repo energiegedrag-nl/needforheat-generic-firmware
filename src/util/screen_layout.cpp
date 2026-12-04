@@ -487,7 +487,7 @@ std::string ScreenLayout::DrawProvisioningQR(const std::string &payload, const s
 	if (displayName.empty())
 		Footer("", version);
 	else
-		Footer(poweredOn ? "Scan met app" : "Druk op aan-knop", poweredOn ? "Aan" : "Uit");
+		Footer(poweredOn ? "Scan met app" : "Uit", poweredOn ? "Aan" : "Zet aan");
 	return "prov:" + payload + (poweredOn ? "" : ":off");
 }
 
