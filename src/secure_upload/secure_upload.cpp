@@ -13,6 +13,7 @@
 
 #include <generic_esp_32.hpp>
 #include <persistent_store.hpp>
+#include <scheduler.hpp>
 #include <util/nvs.hpp>
 #include <util/upload_policy.hpp>
 
@@ -21,7 +22,8 @@ constexpr const char *TAG = "Secure upload";
 constexpr int UPLOAD_QUEUE_MAX = 50;
 // Measurements per upload from the persistent buffer, and batches per upload moment (to catch up after an outage).
 constexpr size_t PERSISTENT_BATCH = 100;
-constexpr int PERSISTENT_BATCHES_PER_UPLOAD = 10;
+// 20 x 100 covers a day of a living room module (upload interval up to 24 h, TODO #batch) plus some catching up.
+constexpr int PERSISTENT_BATCHES_PER_UPLOAD = 20;
 
 namespace SecureUpload
 {
@@ -59,6 +61,24 @@ namespace SecureUpload
 				s_lastSuccessfulUpload = static_cast<time_t>(stored);
 		}
 		volatile int s_lastStatusCode = 0;
+
+		// This upload moment: whether something was posted, and whether a post failed in a way worth retrying.
+		bool s_attempted = false;
+		bool s_attemptFailed = false;
+
+		/**
+		 * Kept even when a filling buffer is thinned (TODO #batch): rare diagnostics and what the device reports
+		 * about itself.
+		 */
+		bool AlwaysKeep(const std::string &property)
+		{
+			for (const char *name : {"booted_fw", "new_fw", "prev_round_stage", "power_off_failures", "rtc_status2",
+									 "rtc_int", "rtc_alarm_in__s", "measurement_interval__s", "upload_interval__s",
+									 "upload_offset__s"})
+				if (property == name)
+					return true;
+			return false;
+		}
 
 		/**
 		 * A timestamp is plausible if its year lies between the firmware build year - 1 and + 10.
@@ -153,6 +173,9 @@ namespace SecureUpload
 			HTTPUtil::headers_t headersReceive;
 			int statusCode = GenericESP32Firmware::PostHTTPSToBackend(ENDPOINT_VARIABLE_UPLOAD, dataSend, headersSend, dataReceive, headersReceive, true);
 			s_lastStatusCode = statusCode;
+			s_attempted = true;
+			if (statusCode != 200 && UploadPolicy::IsRetryable(statusCode))
+				s_attemptFailed = true;
 			if (UploadPolicy::IsReleased(statusCode))
 				ForgetPairing(); // does not return
 			if (statusCode != 200)
@@ -175,8 +198,27 @@ namespace SecureUpload
 			return;
 		}
 
+		auto &store = PersistentStore::GetInstance();
+		// While uploads fail and the buffer fills up: keep every 2nd, later every 4th round, rather than losing
+		// everything after the trouble (the ring buffer drops its oldest sector only when it is full anyway).
+		if (store.Available())
+		{
+			double fill = store.Fill();
+			if (fill >= 0.75 && !AlwaysKeep(measurement.GetProperty()))
+			{
+				int64_t round = static_cast<int64_t>(measurement.GetTimestamp()) /
+								static_cast<int64_t>(Scheduler::ShortestInterval());
+				if (!UploadPolicy::KeepWhenFilling(fill, GenericESP32Firmware::UploadsFailing(), round))
+				{
+					ESP_LOGW(TAG, "Buffer %d %% full while uploads fail: \"%s\" of this round not kept.",
+							 static_cast<int>(fill * 100), measurement.GetProperty().c_str());
+					return;
+				}
+			}
+		}
+
 		// On flash if the device has a buffer partition: survives reboots, power loss and long outages.
-		if (PersistentStore::GetInstance().Add(measurement))
+		if (store.Add(measurement))
 			return;
 
 		auto measurementPtr = new Measurements::Measurement(std::move(measurement));
@@ -208,12 +250,24 @@ namespace SecureUpload
 		}
 		LoadLastUpload();
 		time_t before = s_lastSuccessfulUpload;
+		s_attempted = false;
+		s_attemptFailed = false;
 		// After a Wi-Fi outage a device that stays on has to connect again itself (it gave up after 10 retries).
-		GenericESP32Firmware::EnsureWifi();
+		if (!GenericESP32Firmware::EnsureWifi())
+		{
+			// No network: posting would only fail. Counts as a failed attempt for the backoff (TODO #batch).
+			if (PersistentStore::GetInstance().Pending() > 0 || uxQueueMessagesWaiting(m_measurementQueue) > 0)
+				GenericESP32Firmware::RecordUploadAttempt(false);
+			ESP_LOGW(TAG, "No Wi-Fi: no upload this round.");
+			return;
+		}
 		UploadPersistent();
 		UploadMemory();
 		if (s_lastSuccessfulUpload != before && s_lastSuccessfulUpload > 0)
 			NVS::Set(NVS_NAMESPACE, NVS_KEY_LAST_UPLOAD, static_cast<uint32_t>(s_lastSuccessfulUpload));
+		// For the retry backoff on battery (TODO #batch): a failure waits 1, 2, 4, 8 ... rounds before the next try.
+		if (s_attempted)
+			GenericESP32Firmware::RecordUploadAttempt(!s_attemptFailed);
 	}
 
 	void Queue::UploadPersistent()

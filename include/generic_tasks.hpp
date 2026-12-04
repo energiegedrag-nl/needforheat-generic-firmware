@@ -2,6 +2,9 @@
 
 namespace GenericTasks
 {
+    /** Name of the upload task in the scheduler (Scheduler::RunsThisRound). */
+    constexpr const char *UPLOAD_TASK_NAME = "Upload task";
+
     /**
      * Task that uploads everything on the upload queue.
      */

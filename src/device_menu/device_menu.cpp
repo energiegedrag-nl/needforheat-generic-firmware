@@ -452,6 +452,18 @@ namespace DeviceMenu
         return s_open;
     }
 
+    void Open()
+    {
+        NoteInput();
+        if (s_state == State::Idle)
+            SetBits(EV_PRESS); // on the overview any button opens the menu
+    }
+
+    int IdleBeforePowerOff_s()
+    {
+        return s_state == State::Submenu ? 120 : 30;
+    }
+
     int SecondsSinceInput()
     {
         if (!s_hadInput)
@@ -470,5 +482,7 @@ namespace DeviceMenu
     void Close() {}
     bool IsOpen() { return false; }
     int SecondsSinceInput() { return INT_MAX; }
+    void Open() {}
+    int IdleBeforePowerOff_s() { return 30; }
 } // namespace DeviceMenu
 #endif // M5STACK_COREINK

@@ -112,7 +112,7 @@ int main()
 	LocalTime::Local(Utc(2026, 11, 18, 13, 0), fixed, sent);
 	Check(LocalTime::SentNl(sent, now, true) == "14:00", "sent today");
 	LocalTime::Local(Utc(2026, 11, 17, 22, 50), fixed, sent); // di 17 nov 23:50
-	Check(LocalTime::SentNl(sent, now, true) == "di", "sent yesterday");
+	Check(LocalTime::SentNl(sent, now, true) == "di 23:50", "sent yesterday: " + LocalTime::SentNl(sent, now, true));
 	LocalTime::Local(Utc(2026, 11, 11, 9, 0), fixed, sent);
 	Check(LocalTime::SentNl(sent, now, true) == "11 nov", "sent a week ago");
 	Check(LocalTime::SentNl(sent, now, false) == "11 nov", "today unknown");
@@ -125,39 +125,94 @@ int main()
 	LocalTime::Local(Utc(2026, 12, 3, 23, 5), fixed, day);
 	Check(LocalTime::MeasuredNl(day) == "vr 4 dec 00:05", "measured after midnight local");
 
-	// Upload every few hours on battery (TODO #batch).
-	using UploadPolicy::IsUploadDue;
-	using UploadPolicy::IsUploadLate;
-	const int64_t t0 = Utc(2026, 12, 3, 22, 0) + 30; // upload done 30 s into the 22:00 round
-	const int64_t interval = UploadPolicy::BATTERY_UPLOAD_INTERVAL_S;
-	Check(interval == 3 * 3600, "default interval 3 h");
-	Check(IsUploadDue(t0, 0, 5, true), "due: never uploaded");
-	Check(IsUploadDue(t0, t0, 5, false), "due: clock not synced");
-	Check(IsUploadDue(t0 - 600, t0, 5, true), "due: clock went back");
-	Check(!IsUploadDue(t0 + 570, t0, 5, true), "not due: next round");
-	Check(!IsUploadDue(t0 + 3 * 3600 - 630, t0, 100, true), "not due: round before the interval");
-	Check(IsUploadDue(t0 + 3 * 3600 - 30, t0, 100, true), "due: the round 3 h later (upload ended late in its round)");
-	Check(IsUploadDue(t0 + 600, t0, UploadPolicy::PENDING_UPLOAD_LIMIT, true), "due: many waiting");
-	// Every round of a day: exactly 8 uploads (one per 3 h), on the round 3 h after the previous one.
+	// Upload at the clock times of the upload schedule on battery (TODO #batch). Winter: local = UTC + 1 h.
 	{
-		int64_t last = t0;
-		int uploads = 0;
-		for (int round = 1; round <= 144; round++)
+		using namespace UploadPolicy;
+		const int64_t winter = 3600, summer = 7200, mi = 600, iv = 3 * 3600;
+		Check(BATTERY_UPLOAD_INTERVAL_S == 3 * 3600, "default interval 3 h");
+		Check(EffectiveUploadInterval(3 * 3600, mi) == 3 * 3600, "3 h allowed");
+		Check(EffectiveUploadInterval(24 * 3600, mi) == 24 * 3600, "24 h allowed");
+		Check(EffectiveUploadInterval(48 * 3600, mi) == mi, "48 h too long: every round");
+		Check(EffectiveUploadInterval(5 * 3600, mi) == mi, "5 h does not divide a day: every round");
+		Check(EffectiveUploadInterval(300, mi) == mi, "shorter than a round: every round");
+
+		// Slots at local 00, 03, 06 ... h: in winter at 23, 02, 05 ... UTC.
+		Check(SlotAtOrBefore(Utc(2026, 12, 4, 2, 0), winter, iv) == Utc(2026, 12, 4, 2, 0), "slot 03:00 local");
+		Check(SlotAtOrBefore(Utc(2026, 12, 4, 1, 59), winter, iv) == Utc(2026, 12, 3, 23, 0), "slot 00:00 local");
+		Check(SlotAtOrBefore(Utc(2026, 7, 4, 1, 0), summer, iv) == Utc(2026, 7, 4, 1, 0), "summer: 03:00 local is 01 UTC");
+		Check(SlotAtOrBefore(Utc(2026, 12, 4, 2, 5), winter, iv, 240) == Utc(2026, 12, 4, 2, 4), "offset 4 min");
+		Check(NextSlotAfter(Utc(2026, 12, 4, 2, 0), winter, iv) == Utc(2026, 12, 4, 5, 0), "next slot");
+		Check(SlotAtOrBefore(Utc(2026, 12, 4, 12, 0), winter, 24 * 3600) == Utc(2026, 12, 3, 23, 0), "24 h: local midnight");
+
+		State up;
+		const int64_t r0 = Utc(2026, 12, 4, 2, 0); // 03:00 local
+		Check(IsUploadDue(r0 + 5, up, true, winter, iv, false), "due: never uploaded");
+		up.lastUpload = r0 + 40;
+		Check(IsUploadDue(r0 + 600, up, false, winter, iv, false), "due: clock not synced");
+		Check(IsUploadDue(r0 - 600, up, true, winter, iv, false), "due: clock went back");
+		Check(!IsUploadDue(r0 + 600, up, true, winter, iv, false), "not due: next round");
+		Check(IsUploadDue(r0 + 600, up, true, winter, iv, true), "due: buffer half full");
+		Check(!IsUploadDue(r0 + iv - 600 + 5, up, true, winter, iv, false), "not due: round before the slot");
+		Check(IsUploadDue(r0 + iv + 5, up, true, winter, iv, false), "due: the slot round");
+		// An upload by hand at 05:55 local does not replace the 06:00 slot.
+		State byHand = up;
+		byHand.lastUpload = r0 + iv - 300;
+		Check(IsUploadDue(r0 + iv + 5, byHand, true, winter, iv, false), "slot after an upload by hand");
+
+		// One day of rounds: 8 uploads, each in the slot round (local 00, 03, ... h).
 		{
-			int64_t start = Utc(2026, 12, 3, 22, 0) + round * 600;
-			if (IsUploadDue(start, last, 10, true))
+			State s;
+			s.lastUpload = Utc(2026, 12, 3, 23, 0) + 40;
+			int uploads = 0;
+			for (int round = 1; round <= 144; round++)
 			{
-				Check((start - last + 30) % (3 * 3600) == 0, "upload exactly 3 h after the previous one");
-				last = start + 30;
-				uploads++;
+				int64_t start = Utc(2026, 12, 3, 23, 0) + round * 600 + 5;
+				if (IsUploadDue(start, s, true, winter, iv, false))
+				{
+					Check((start - 5 - Utc(2026, 12, 3, 23, 0)) % iv == 0, "upload in a slot round");
+					s = AfterAttempt(s, true, start + 35, winter, iv, mi);
+					uploads++;
+				}
 			}
+			Check(uploads == 8, "8 uploads a day, got " + std::to_string(uploads));
 		}
-		Check(uploads == 8, "8 uploads a day, got " + std::to_string(uploads));
+
+		// Failed uploads: retry after 1, 2, 4, 8 rounds, never past the next slot; then one try per slot.
+		{
+			State s;
+			s.lastUpload = Utc(2026, 12, 3, 23, 0) + 40;
+			std::string tries;
+			for (int round = 1; round <= 36; round++)
+			{
+				int64_t start = Utc(2026, 12, 3, 23, 0) + round * 600 + 5;
+				// From round 20 the buffer is half full: while failing that gives no extra tries.
+				if (IsUploadDue(start, s, true, winter, iv, round >= 20))
+				{
+					tries += std::to_string(round) + " ";
+					s = AfterAttempt(s, false, start + 35, winter, iv, mi);
+				}
+			}
+			// Slot 03:00 local = round 18; retries after 1, 2, 4, 8 rounds (19, 21, 25, 33); 16 more would pass the
+			// 06:00 slot (round 36), so the next try is that slot.
+			Check(tries == "18 19 21 25 33 36 ", "retry rounds: " + tries);
+			Check(s.failures == 6, "failures counted");
+			s = AfterAttempt(s, true, Utc(2026, 12, 4, 5, 0) + 600, winter, iv, mi);
+			Check(s.failures == 0 && s.nextRetry == 0, "success resets the backoff");
+		}
+		Check(RetryRounds(1) == 1 && RetryRounds(2) == 2 && RetryRounds(4) == 8 && RetryRounds(40) == 1024, "retry rounds");
+
+		const int64_t t0 = r0 + 40;
+		Check(!IsUploadLate(t0 + iv - 30, t0, iv, mi), "not late: waiting as planned");
+		Check(!IsUploadLate(t0 + iv + 570, t0, iv, mi), "not late: the upload round failed once");
+		Check(IsUploadLate(t0 + iv + 1200, t0, iv, mi), "late: 20 min after the planned upload");
+		Check(IsUploadLate(t0, 0, iv, mi), "late: never uploaded");
+
+		// Thinning while uploads fail.
+		Check(KeepWhenFilling(0.9, false, 3), "uploads fine: keep all");
+		Check(KeepWhenFilling(0.7, true, 3), "below 3/4: keep all");
+		Check(KeepWhenFilling(0.8, true, 4) && !KeepWhenFilling(0.8, true, 5), "3/4: every 2nd round");
+		Check(KeepWhenFilling(0.9, true, 8) && !KeepWhenFilling(0.9, true, 6), "7/8: every 4th round");
 	}
-	Check(!IsUploadLate(t0 + 3 * 3600 - 30, t0, interval, 600), "not late: waiting as planned");
-	Check(!IsUploadLate(t0 + 3 * 3600 + 570, t0, interval, 600), "not late: the upload round failed once");
-	Check(IsUploadLate(t0 + 3 * 3600 + 1200, t0, interval, 600), "late: 20 min after the planned upload");
-	Check(IsUploadLate(t0, 0, interval, 600), "late: never uploaded");
 
 	if (failures)
 	{

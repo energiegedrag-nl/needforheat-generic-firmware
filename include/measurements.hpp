@@ -94,6 +94,11 @@ namespace Measurements
 		time_t GetTimestamp() const { return m_timestamp; }
 
 		/**
+		 * Property name of this measurement.
+		 */
+		const std::string &GetProperty() const { return m_propertyName; }
+
+		/**
 		 * Compact binary form for the persistent buffer: 8-byte timestamp (little endian), property name,
 		 * a zero byte, the formatted value.
 		 */

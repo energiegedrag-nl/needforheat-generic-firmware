@@ -190,6 +190,18 @@ public:
     }
 
     const Stats &GetStats() const { return m_stats; }
+
+    /** Share of the sectors in use (0..1): erased only when all their records were consumed. */
+    double Fill() const
+    {
+        if (!m_mounted || m_sectorCount == 0)
+            return 0;
+        size_t used = 0;
+        for (uint32_t seq : m_seq)
+            if (seq)
+                used++;
+        return static_cast<double>(used) / static_cast<double>(m_sectorCount);
+    }
     size_t Capacity() const { return m_sectorCount * m_sectorSize; }
 
 private:
