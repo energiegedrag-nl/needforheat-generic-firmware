@@ -26,7 +26,6 @@ build_flags =
     -DCONFIG_TWOMES_PROV_TRANSPORT_BLE
 ;   -DCONFIG_TWOMES_PRESENCE_DETECTION
 ;   -DCONFIG_TWOMES_OTA_FIRMWARE_UPDATE
-    '-DCONFIG_TWOMES_ALT_SERVER_HOSTNAMES="api.tst.energiegedrag.nl,api.energiegedrag.nl"'
     -D"$PIOENV"
 
 monitor_speed = 115200
@@ -45,8 +44,8 @@ Pin a tag (`#v3.5.0`), not a branch, in anything you release: the firmware mirro
 |---|---|
 | `CONFIG_TWOMES_PROV_TRANSPORT_BLE` | provisioning over Bluetooth Low Energy (the NeedForHeat app uses this) |
 | `CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP` | provisioning over a temporary Wi-Fi access point instead; not supported by the app |
-| `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES` | comma-separated host names the app may choose during provisioning (endpoint `nfh-config`); no other host is accepted |
-| `CONFIG_TWOMES_PRODUCTION_SERVER`, `CONFIG_TWOMES_TEST_SERVER`, `CONFIG_TWOMES_SERVER_HOSTNAME` | the *built-in* server, see [Which server](#which-server) |
+| `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES` | comma-separated host names the app may choose during provisioning (endpoint `nfh-config`) besides the built-in one; no other host is accepted |
+| `CONFIG_TWOMES_SERVER_HOSTNAME` | a built-in server of your own deployment, see [Which server](#which-server) |
 | `CONFIG_TWOMES_API_PREFIX` | API path prefix, default `"/v3"` |
 | `CONFIG_TWOMES_PRESENCE_DETECTION` | count registered smartphones over Bluetooth (see [Presence detection](../deploying/presence-detection.md)) |
 | `CONFIG_TWOMES_OTA_FIRMWARE_UPDATE` | check GitHub every 48 hours for a newer release of the device repository and install it |
@@ -57,13 +56,13 @@ Pin a tag (`#v3.5.0`), not a branch, in anything you release: the firmware mirro
 
 ## Which server
 
-The server is chosen during provisioning: the app sends its own server to the device (endpoint `nfh-config`), and the device accepts it if it is the built-in server or in `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES`. One build thus serves the test and the production server. The device stores the choice and shows a TEST badge on a test server.
+The server is chosen during provisioning: the app sends its own server to the device (endpoint `nfh-config`), and the device accepts it if it is the built-in server or one of the alternatives. One build thus serves the test and the production server; the device stores the choice and shows a TEST badge on a test server.
 
-The built-in server is only the default, for an app that sends no choice, and is always allowed. The code requires one of three flags for it: `CONFIG_TWOMES_PRODUCTION_SERVER` (`api.energiegedrag.nl`), `CONFIG_TWOMES_TEST_SERVER` (`api.tst.energiegedrag.nl`) or `CONFIG_TWOMES_SERVER_HOSTNAME` (any host, for your own deployment). The device repositories do not put it in `platformio.ini` but in their workflows, through the environment variable `PLATFORMIO_BUILD_FLAGS`: `-DCONFIG_TWOMES_PRODUCTION_SERVER` in the release workflow, `-DCONFIG_TWOMES_TEST_SERVER` in the build check. For a local build, set it the same way, or the build stops with "No server configured":
-
-```shell
-PLATFORMIO_BUILD_FLAGS=-DCONFIG_TWOMES_PRODUCTION_SERVER pio run -e M5STACK_COREINK
-```
+| Build flags | Built-in server (default for an app that sends no choice) | Alternatives |
+|---|---|---|
+| none | `api.energiegedrag.nl` | `api.tst.energiegedrag.nl` |
+| `CONFIG_TWOMES_SERVER_HOSTNAME="api.example.org"` | `api.example.org` | none |
+| `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES="…"` | (as above) | the listed host names |
 
 ## Partition table
 
