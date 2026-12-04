@@ -9,7 +9,7 @@ The easiest start for the firmware of a new measurement device is a copy of an e
 
 Then:
 
-1. Choose a device type name (`DEVICE_TYPE_NAME` in `main.cpp`). The server must know it as a device type; it also determines the first part of the device's Bluetooth name and the provisioning QR code.
+1. Choose a device type name (`DEVICE_TYPE_NAME` in `main.cpp`), by convention `nfh-<what-it-is>-firmware`, for example `nfh-p1-reader-firmware`. The server must know it as a device type; it also determines the first part of the device's Bluetooth name and the provisioning QR code, so renaming a type renames every device of that type.
 2. Write a task per sensor (see [Measurement tasks](../measuring/running-tasks.md)) and choose property names in the form `name__unit` (see [Measuring](../measuring/measuring.md)).
 3. Set the short name for the screen with `GenericESP32Firmware::SetShortName()`, the same as in `devices/<type>/short_names.json` of [needforheat-manuals](https://github.com/energiegedrag-nl/needforheat-manuals).
 4. Add the manual, FAQ and names of the device type to needforheat-manuals (see [Manuals](../documenting/manuals.md)).

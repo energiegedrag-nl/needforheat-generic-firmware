@@ -4,7 +4,7 @@ The upload task sends the queued measurements to the NeedForHeat server the devi
 
 ## Payload
 
-The firmware posts to `/v3/upload` (the prefix is `CONFIG_TWOMES_API_PREFIX`):
+The firmware posts to `/v3/upload` (the prefix is `CONFIG_NFH_API_PREFIX`):
 
 ```json title="Example: an upload with two measurements"
 {

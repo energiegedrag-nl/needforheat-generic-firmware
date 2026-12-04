@@ -1,6 +1,6 @@
 # Presence detection
 
-With `CONFIG_TWOMES_PRESENCE_DETECTION`, a device counts how many registered smartphones are nearby, every 10 minutes:
+With `CONFIG_NFH_PRESENCE_DETECTION`, a device counts how many registered smartphones are nearby, every 10 minutes:
 
 | Property | Meaning |
 |---|---|
@@ -21,7 +21,7 @@ A phone is removed by choosing its name in the same list. The participants' manu
 
 ## Registering smartphones before handing out a device
 
-The list is stored in NVS, namespace `twomes_storage`: key `mac_addresses` holds the Bluetooth addresses separated by `;` (for example `AB:CD:EF:01:23:45;12:34:56:78:9A:BC`), key `bt_names` the names shown in the menu, in the same order. For a device without a screen, write it with an NVS partition image after flashing:
+The list is stored in NVS, namespace `nfh_storage`: key `mac_addresses` holds the Bluetooth addresses separated by `;` (for example `AB:CD:EF:01:23:45;12:34:56:78:9A:BC`), key `bt_names` the names shown in the menu, in the same order. For a device without a screen, write it with an NVS partition image after flashing:
 
 ```shell
 python $IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py generate nvs.csv nvs.bin 0xC000

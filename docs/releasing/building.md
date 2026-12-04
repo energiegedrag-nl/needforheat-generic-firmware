@@ -5,7 +5,7 @@ Device firmware is built with PlatformIO, per environment:
 | Environment | Board |
 |---|---|
 | `M5STACK_COREINK` | M5Stack CoreInk: screen, dial, real-time clock, power switch, battery monitor, BatteryBASE |
-| `ESP32DEV` | other ESP32 boards; buttons and LED configured by the firmware (`CONFIG_TWOMES_CUSTOM_GPIO`) |
+| `ESP32DEV` | other ESP32 boards; buttons and LED configured by the firmware (`CONFIG_NFH_CUSTOM_GPIO`) |
 
 In Visual Studio Code: the PlatformIO icon, the environment, then *Build* or *Upload and Monitor*. On the command line:
 

@@ -3,7 +3,7 @@
 Test provisioning end to end with:
 
 * a test server (`api.tst.energiegedrag.nl`, or your own), with the device type of your firmware and a campaign whose data source list contains it;
-* a firmware build that lists the test server in `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES` (or has it built in);
+* a firmware build that lists the test server in `CONFIG_NFH_ALT_SERVER_HOSTNAMES` (or has it built in);
 * a test build of the [NeedForHeat app](https://github.com/energiegedrag-nl/needforheat-gearup-app) (its *Android APK* workflow builds an installable APK) and a test invitation from the Cockpit;
 * a freshly flashed device: flash with *erase* in the Cockpit's flash station, so that no old Wi-Fi credentials or tokens are left.
 

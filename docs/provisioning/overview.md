@@ -26,7 +26,7 @@ The device's Bluetooth name follows from bytes 1–5 (`%04X-%02X%02X%02X`, for e
 
 ## Server choice
 
-A device has a built-in server and, with `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES`, a list of other servers the app may choose. During provisioning the app sends `{"server":"<host>"}` to the custom endpoint `nfh-config`; the device only accepts host names compiled into its firmware, so it cannot be pointed anywhere else. One release can thus serve both the test and the production server.
+A device has a built-in server and, with `CONFIG_NFH_ALT_SERVER_HOSTNAMES`, a list of other servers the app may choose. During provisioning the app sends `{"server":"<host>"}` to the custom endpoint `nfh-config`; the device only accepts host names compiled into its firmware, so it cannot be pointed anywhere else. One release can thus serve both the test and the production server.
 
 ## After provisioning
 

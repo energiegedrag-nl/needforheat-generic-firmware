@@ -23,9 +23,9 @@ board_build.partitions = partitions.csv
 lib_deps = https://github.com/energiegedrag-nl/needforheat-generic-firmware#v3.5.0
 
 build_flags =
-    -DCONFIG_TWOMES_PROV_TRANSPORT_BLE
-;   -DCONFIG_TWOMES_PRESENCE_DETECTION
-;   -DCONFIG_TWOMES_OTA_FIRMWARE_UPDATE
+    -DCONFIG_NFH_PROV_TRANSPORT_BLE
+;   -DCONFIG_NFH_PRESENCE_DETECTION
+;   -DCONFIG_NFH_OTA_FIRMWARE_UPDATE
     -D"$PIOENV"
 
 monitor_speed = 115200
@@ -40,17 +40,19 @@ Pin a tag (`#v3.5.0`), not a branch, in anything you release: the firmware mirro
 
 ## Build flags
 
+Until December 2026 the flags were called `CONFIG_TWOMES_*` (NFH is short for NeedForHeat). A build that still sets an old name stops with an error, so nothing builds silently without the feature it asked for.
+
 | Flag | Effect |
 |---|---|
-| `CONFIG_TWOMES_PROV_TRANSPORT_BLE` | provisioning over Bluetooth Low Energy (the NeedForHeat app uses this) |
-| `CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP` | provisioning over a temporary Wi-Fi access point instead; not supported by the app |
-| `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES` | comma-separated host names the app may choose during provisioning (endpoint `nfh-config`) besides the built-in one; no other host is accepted |
-| `CONFIG_TWOMES_SERVER_HOSTNAME` | a built-in server of your own deployment, see [Which server](#which-server) |
-| `CONFIG_TWOMES_API_PREFIX` | API path prefix, default `"/v3"` |
-| `CONFIG_TWOMES_PRESENCE_DETECTION` | count registered smartphones over Bluetooth (see [Presence detection](../deploying/presence-detection.md)) |
-| `CONFIG_TWOMES_OTA_FIRMWARE_UPDATE` | check GitHub every 48 hours for a newer release of the device repository and install it |
-| `CONFIG_TWOMES_CUSTOM_GPIO` | your firmware configures buttons and LED itself (boards other than the CoreInk) |
-| `CONFIG_TWOMES_STRESS_TEST` | short intervals for stress tests; never in a release |
+| `CONFIG_NFH_PROV_TRANSPORT_BLE` | provisioning over Bluetooth Low Energy (the NeedForHeat app uses this) |
+| `CONFIG_NFH_PROV_TRANSPORT_SOFTAP` | provisioning over a temporary Wi-Fi access point instead; not supported by the app |
+| `CONFIG_NFH_ALT_SERVER_HOSTNAMES` | comma-separated host names the app may choose during provisioning (endpoint `nfh-config`) besides the built-in one; no other host is accepted |
+| `CONFIG_NFH_SERVER_HOSTNAME` | a built-in server of your own deployment, see [Which server](#which-server) |
+| `CONFIG_NFH_API_PREFIX` | API path prefix, default `"/v3"` |
+| `CONFIG_NFH_PRESENCE_DETECTION` | count registered smartphones over Bluetooth (see [Presence detection](../deploying/presence-detection.md)) |
+| `CONFIG_NFH_OTA_FIRMWARE_UPDATE` | check GitHub every 48 hours for a newer release of the device repository and install it |
+| `CONFIG_NFH_CUSTOM_GPIO` | your firmware configures buttons and LED itself (boards other than the CoreInk) |
+| `CONFIG_NFH_STRESS_TEST` | short intervals for stress tests; never in a release |
 | `CONFIG_NFH_QR_V1_JSON` | the old JSON provisioning QR code instead of v2, for old apps only |
 | `NFH_BATTERY_UPLOAD_INTERVAL_S` | upload interval on battery in seconds (default 10800, 3 hours); must match the data source type's `upload_schedule` on the server |
 
@@ -61,8 +63,8 @@ The server is chosen during provisioning: the app sends its own server to the de
 | Build flags | Built-in server (default for an app that sends no choice) | Alternatives |
 |---|---|---|
 | none | `api.energiegedrag.nl` | `api.tst.energiegedrag.nl` |
-| `CONFIG_TWOMES_SERVER_HOSTNAME="api.example.org"` | `api.example.org` | none |
-| `CONFIG_TWOMES_ALT_SERVER_HOSTNAMES="…"` | (as above) | the listed host names |
+| `CONFIG_NFH_SERVER_HOSTNAME="api.example.org"` | `api.example.org` | none |
+| `CONFIG_NFH_ALT_SERVER_HOSTNAMES="…"` | (as above) | the listed host names |
 
 ## Partition table
 
