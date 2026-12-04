@@ -9,6 +9,8 @@ Deploying, i.e. getting released firmware onto devices and the devices to partic
 
 You need no development environment, no esptool and no flash offsets for that: the Cockpit's firmware mirror takes the release zips from GitHub, checks them and derives the offsets.
 
+No Cockpit available yet (a new server, a developer bench)? The same steps work by hand with esptool: see [without the Cockpit](without-cockpit.md).
+
 What remains for firmware developers:
 
 * [Releasing](../releasing/releasing.md) a firmware version, so the mirror can pick it up;

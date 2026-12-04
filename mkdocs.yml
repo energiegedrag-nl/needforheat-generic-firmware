@@ -68,6 +68,7 @@ nav:
   - Deploying:
     - Deploying devices: deploying/index.md
     - Presence detection: deploying/presence-detection.md
+    - Without the Cockpit: deploying/without-cockpit.md
   - Documenting:
     - Manuals: documenting/manuals.md
     - This documentation: documenting/generic-library.md
