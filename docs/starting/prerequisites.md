@@ -1,34 +1,29 @@
 # Prerequisites for developing
 
-Prerequisites are [the prerequisites for deploying](../deploying/prerequisites.md), plus:
+You need:
 
-*	[Visual Studio Code](https://code.visualstudio.com/download) installed
-*	[PlatformIO for Visual Studio Code](https://platformio.org/install/ide?install=vscode) installed
-*	[CMake](https://cmake.org/download/) installed
-*	[CMake Tools](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cmake-tools) extension for Visual Studio Code installed
-*	In [Visual Studio Code](https://code.visualstudio.com/download), open a PlaformIO Command Line Interface and enter
-	```shell
-	pio platform update
-	```
-*	If your user directory name contains a whitespace, you may need to change the platformio.ini file. To avoid the error message "Error: Detected a whitespace character in project paths" when building an ESP-IDF project with PlatformIO, add the following lines to the platformio.ini file, as documented in [https://docs.platformio.org/en/latest/frameworks/espidf.html#limitations](https://docs.platformio.org/en/latest/frameworks/espidf.html#limitations):  
-	```
-	[platformio]
-	core_dir = <path_without_whitespaces>
-	```
-*	This GitHub repository cloned
+* [Visual Studio Code](https://code.visualstudio.com/download) with the [PlatformIO](https://platformio.org/install/ide?install=vscode) extension (or the PlatformIO Core command line: `pip install platformio`);
+* [Git](https://git-scm.com/downloads);
+* a USB cable for your device. The M5Stack CoreInk uses a CH9102 USB-to-serial chip; recent Windows, macOS and Linux versions have a driver for it. If no serial port appears, install the [WCH driver](https://www.wch-ic.com/downloads/CH9102_PDF.html);
+* a device without secure boot or flash encryption (development devices should keep their eFuses untouched).
 
-> Refer to [developing using a devcontainer ](devcontainer.md) should you prefer that way of developing.
+PlatformIO downloads the toolchain and ESP-IDF itself on the first build of an environment (`espressif32@9.0.0`, ESP-IDF 6); that takes several minutes. You do not need a separate ESP-IDF installation, CMake or esptool.
 
+If your user directory contains a space, PlatformIO cannot build ESP-IDF projects ("Detected a whitespace character in project paths"). Set a core directory without spaces in `platformio.ini`:
 
-## Coding and uploading
-We recommend using a device without [secure boot](../releasing/secure-boot-firmware.md) for developing. Follow the steps below to build the firmware and flash it to a device:
+```ini
+[platformio]
+core_dir = C:/pio
+```
 
-1. In the top-left corner, select File -> Open Folder.
-2. Select the folder where you cloned or extracted the repository.
-3. Wait for PlatformIO to finish initialization. This step is done until you no longer see "PlatformIO: Loading tasks..." in the VS Code status bar.
-	> ⚠️ This step is important! This may take up to ±10 minutes. If you do not wait for this to finish, the project will not be able to build correctly.
-4. In the `src` folder you will find `main.cpp`; this is an example application.
-5. In the `lib` folder you will find the library that this repository contains.
-6. To change between provisioning via BLE or SoftAP, in the `platformio.ini`file, comment the line including `-DCONFIG_EXAMPLE_PROV_TRANSPORT_BLE` and uncomment the line including `-DCONFIG_EXAMPLE_PROV_TRANSPORT_SOFTAP` or vice versa.
-7. Change the code in `src/main.c` as you see fit.
-8. Build the firmware. See also our documentation on how to [build NeedForHeat firmware](../releasing/building.md)
+Prefer a container? See [developing using a devcontainer](devcontainer.md).
+
+## Building and flashing during development
+
+1. Clone a device firmware repository (for example the [living room module](https://github.com/energiegedrag-nl/needforheat-living-room-module-firmware)) and open its folder in Visual Studio Code. Wait until PlatformIO has finished "Loading tasks".
+2. To work on the library at the same time, point `lib_deps` in the device's `platformio.ini` at your branch (`https://github.com/energiegedrag-nl/needforheat-generic-firmware#my-branch`) or at a local clone (`symlink://../needforheat-generic-firmware`).
+3. Choose the environment of your board: `M5STACK_COREINK` for the CoreInk, `ESP32DEV` for other ESP32 boards. Do not build `ESP32DEV` for a CoreInk: the screen, the dial, the real-time clock and the power switch are only included in `M5STACK_COREINK`.
+4. *Upload and Monitor* builds, flashes and opens the serial monitor at 115200 baud (set by `monitor_speed` in `platformio.ini`).
+5. Provision the device with the NeedForHeat app; see [Provisioning](../provisioning/overview.md).
+
+See [Building](../releasing/building.md) for the build options.

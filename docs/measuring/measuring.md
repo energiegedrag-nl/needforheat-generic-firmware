@@ -1,82 +1,60 @@
 # Measuring
 
-Your measurement device can measure data for one or more properties. For each properties, your measurement device cen take multiple measurements in in time. The [needforheat-generic-firmware](https://github.com/energiegedrag-nl/needforheat-generic-firmware) library provides various convenience functions you can use to:
+A measurement device measures one or more *properties*. The library lets your firmware:
 
-- [add a value formatter](#property-value-formatting)
-- [schedule measurement tasks](./scheduling.md)
-- [runing measurement tasks for multiple properties](./running-tasks.md)
-- [creating and timestamping a measurement](#creating-and-timestamping-a-measurement)
-- [adding a timestamped measurement to the secure upload queue](#adding-a-measurement-to-the-upload-queue)
-- [securely upload your queued measurements](./uploading.md)
+- [name and format a property](#properties-and-formatting);
+- [create a timestamped measurement](#creating-and-timestamping-a-measurement);
+- [add it to the upload queue](#adding-a-measurement-to-the-upload-queue), which keeps it until the server confirmed it;
+- run your code at fixed times with the [scheduler](scheduling.md), in [measurement tasks](running-tasks.md);
+- [upload](uploading.md) the queued measurements to a NeedForHeat server.
 
-## Registering a measurement property  
+## Properties and formatting
 
-Each property has its own:
+A property name has the form `name__unit`, for example `co2__ppm`, `temp_in__degC` or `battery_voltage__V`: the part after the double underscore is the unit (see [physiquant__unit](https://github.com/energietransitie/physiquant__unit) for the conventions; `__0` is a dimensionless fraction, `__p` a count of persons, `__s` seconds). A property without a unit, such as `heartbeat` or `booted_fw`, has no double underscore.
 
-- property_name
-- format
-- unit
+The server stores a property the first time a device uploads it; there is nothing to register beforehand. What participants see as its name in the app comes from the server's property labels.
 
-Before a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration) accepts a property from any measurement device, the property first needs to be [registered on that server](https://github.com/energiegedrag-nl/needforheat-server-api/blob/main/README.md#creating-new-admin-accounts-to-apitstenergiegedragnl).
-
-> In a future version of the [NeedForHeat API](https://github.com/energiegedrag-nl/needforheat-server-api) and [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration), we may drop this requirement.
-
-## Property value formatting
-
-To format your measurement values, your firmware only needs to specify a [printf format string](https://en.wikipedia.org/wiki/Printf_format_string) for each property_name.
+Before your firmware creates a measurement of a property, it must give the property a [printf format string](https://en.wikipedia.org/wiki/Printf_format_string). The value is formatted with it once, when the measurement is created, and sent as text:
 
 ```cpp title="Example: adding a property formatter"
-Measurements::Measurement::AddFormatter("example", "%d"); // (1)!
+Measurements::Measurement::AddFormatter("co2__ppm", "%u"); // (1)!
 ```
 
-1. `example` is the property name. `%d` is the [printf format string](https://en.wikipedia.org/wiki/Printf_format_string) that this property uses to format its value before it is sent to the [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration) via the [NeedForHeat API](https://github.com/energiegedrag-nl/needforheat-server-api) in a JSON string.
+1. `co2__ppm` is the property name; `%u` formats its value. Use as many decimals as the sensor is accurate (`%.1f` for a temperature in °C): every character is stored on the device and sent over Wi-Fi.
+
+Creating a measurement of a property without a formatter logs an error and creates an empty measurement.
 
 ## Creating and timestamping a measurement
 
-Before your firmware creates a measurement instance, it should have added a formatter for the measurement's property, as illustrated in the sectione [Property value formatting](#property-value-formatting) above.
+### With the current task time (the default)
 
-Two ways are available in the  [needforheat-generic-firmware](https://github.com/energiegedrag-nl/needforheat-generic-firmware) library for your firmware to attach a timestamp to a measurement.
+Without a timestamp, a measurement gets the [current task time](scheduling.md#task-time): the start of the current round. All measurements of one round then have the same timestamp, which makes analysis easier.
 
-### Using the current task time timestamp
- If your firmware code does NOT specify a timestamp, the measurement timestamp will be set to the [current task time](scheduling.md#current-task-time) before the measurement is uploaded securely. This is often a good default choice: all measurements of all properties that were started at the same time are guaranteed to have the same timestamp, which often makes analysis easier. 
-
-```cpp title="Example: creating a measurement with the current task time (the default)"
+```cpp title="Example: a measurement with the current task time"
 #include <measurements.hpp>
 
-int exampleValue = 1;
-
-Measurements::Measurement exampleMeasurement("example", exampleValue); // (1)!
+Measurements::Measurement co2("co2__ppm", ppm);
 ```
 
-1. Create a new measurement with property type `example` and the value `exampleValue`. Since no timestamp is provided by the firmware, the generic firmware will attach the current task time to this measuerment value before it is uploaded to a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration) via the [NeedForHeat API](https://github.com/energiegedrag-nl/needforheat-server-api).
+### With a timestamp of your own
 
-### Specifying a custom timestamp
-If your firmware code specifies a custom timestamp, then this timestamp will be used when the measurement is uploaded securely. This may be a good choice for measurements that take such a long time to establish that using the [current task time](scheduling.md#current-task-time) no longer seems appropriate. A disadvantage of this option is that it becomes harder during analysis to group measurements of different properties that were started at the same.  
+For a value that belongs to another moment (for example a reading that took minutes, or an event), pass a Unix timestamp:
 
-```cpp title="Example: creating a measurement with a custom timestamp"
-#include <measurements.hpp>
-
-int exampleValue = 1;
-time_t now = time(nullptr);
-
-Measurements::Measurement exampleMeasurement("example", exampleValue, now); // (1)!
+```cpp title="Example: a measurement with its own timestamp"
+Measurements::Measurement event("example", value, time(nullptr));
 ```
 
-1. Create a new measurement with property type `example` and the value  `exampleCounter` and timestamp `now`, i.e. the [Unix timestamp](https://en.wikipedia.org/wiki/Unix_time) of the device clock when the code evaluates `time(nullptr)`.
-
+A timestamp from before the clock was set (1970) or a garbage clock value is not plausible: the queue drops measurements dated more than a year before the firmware was built or more than ten years after, with a warning in the log.
 
 ## Adding a measurement to the upload queue
 
-The secure upload queue is a queue in volatile memory of the device, to which measurements can be added. [Uploading queued measurements](./uploading.md) is not done immediately, but at a later moment. 
+There is one upload queue per device, shared by all tasks:
 
-In order to gain access to the secure upload queue, your measurement task first needs to get an instance of the queue. Each measurement device only has one instance of such a queue, shared by all measurement tasks, which may run in parallel.
-
-A [measurement](#creating-a-new-measurement-object) can be added to the secure upload queue as shown below:
-
-```cpp title="Getting access to the queue and adding a measurement"
+```cpp title="Adding a measurement to the queue"
 #include <secure_upload.hpp>
 
-auto secureUploadQueue = SecureUpload::Queue::GetInstance();
-
-secureUploadQueue.AddMeasurement(exampleMeasurement);
+auto &queue = SecureUpload::Queue::GetInstance();
+queue.AddMeasurement(co2);
 ```
+
+If the device has an `nfhbuf` partition (see [the partition table](../starting/existing-project.md#partition-table)), the measurement is written to flash at once: it survives a restart, an empty battery and a long Wi-Fi or server outage. Without that partition it is kept in RAM until the next upload. See [Uploading](uploading.md) for when it is sent.

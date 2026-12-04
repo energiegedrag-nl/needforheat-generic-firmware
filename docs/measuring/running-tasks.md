@@ -1,142 +1,70 @@
 # Measurement tasks
 
-The needforheat-generic-firmware library has a [scheduler](./scheduling.md) that runs tasks according to a specified interval. The library has some generic tasks that can be started. Your measurement device firmware code can add custom measurement tasks for custom properties.
+The [scheduler](scheduling.md) runs *tasks*. The library brings generic tasks; your firmware adds a task per sensor.
 
 ## Generic tasks
 
-The needforheat-generic-firmware library comes with support for the following generic tasks:
+`GenericTasks::AddTasksToScheduler()` adds:
 
-| Task                                          | Purpose                                                                        | Default interval |
-|-----------------------------------------------|--------------------------------------------------------------------------------|------------------|
-| [Heartbeat](#heartbeat-task)             | Creates a heartbeat measurement and places it on the queue.                      | 10 minutes       |
-| [Battery voltage](#battery-voltage-task) | Measures the battery voltage and places it on the queue. | 10 minutes       |
-| [Upload](#upload-task)                   | Uploads the contents of the secure upload queue to a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration).             | 10 minutes       |
-| [Time sync](#time-sync-task)             | Synchronizes the device clock via NTP                           | 24 hours         |
-| [OTA firmware update](#ota-firmware-update-task) | Checks for OTA firmware updates and installs them          | 48 hours         |
-| [Presence detection](#presence-detection-task) | Sends Bluetooth name requests to specific static MAC addresses and places a response count on the queue. | 10 minutes |
+| Task | Interval | What it measures or does |
+|---|---|---|
+| Heartbeat | 10 minutes | `heartbeat`: a counter that counts up within one start of the ESP32 |
+| Battery voltage (CoreInk only) | 10 minutes | `battery_voltage__V`, `battery_soc__0` and, on battery, `battery_remaining__h`; with a BatteryBASE also `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` |
+| Time sync (CoreInk only) | 24 hours | sets the clock and the real-time clock chip over NTP |
+| Presence detection (if enabled) | 10 minutes | `occupancy__p` and `onboarded__p`, see [Presence detection](../deploying/presence-detection.md) |
+| OTA firmware update (if enabled) | 48 hours | checks the device repository's latest GitHub release and installs a newer version; reports `new_fw` |
+| Upload | its own [run condition](scheduling.md#run-conditions) | sends the queue to the server, after all other tasks of the round; see [Uploading](uploading.md) |
 
-#### Upload task
+Besides these tasks the library itself adds, at the right moments:
 
-The upload task uploads all the contents of the [secure upload queue](./measuring.md#adding-a-measurement-to-the-upload-queue) to a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration).
+* `booted_fw` (the firmware version) at the first start of a new version, after a USB flash and after an over-the-air update;
+* `measurement_interval__s`, `upload_interval__s` and `upload_offset__s` at the first start and whenever they change, so that the server and the app know what to expect from this device;
+* on the CoreInk, diagnostics only when something went wrong: `prev_round_stage` (where an earlier round got stuck), `power_off_failures` (the power stayed on when the device tried to switch off) and `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` (the state of the real-time clock alarm).
 
-#### Heartbeat task
+### Heartbeat
 
-The heartbeat task creates a heartbeat measurement and places it on the [secure upload queue](./measuring.md#adding-a-measurement-to-the-upload-queue). The timestamp of a heartbeat and its value are intended to give insight in the basic status of a measurement device. This may be useful for monitoring purposes during a measurement campaign. It also may be useful to get insight in the status of measurement devices during the analysis phase after a measurement campaign.
+On a device that switches off between rounds, every round is a new start, so `heartbeat` is 1 in every round. A heartbeat that counts up on battery means the device did not switch off; on mains power (USB) it counts up as long as the device runs.
 
-#### Battery voltage task
+### Battery
 
-The battery voltage measures the closed circuit voltage of the battery of a battery-powered measurement device, such as the [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk) and places it on the [secure upload queue](./measuring.md#adding-a-measurement-to-the-upload-queue).
+The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps when the battery is nearly empty. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
 
-#### Time sync task
+## Writing a task
 
-The time sync tasks synchronizes the system time over the internet using [NTP](https://en.wikipedia.org/wiki/Network_Time_Protocol) and updates the device clock. It also updates the time on the separate RTC[^rtc] chip, for supported devices that have it,like the [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk).
+A task is a FreeRTOS task with these rules:
 
-[^rtc]: Real-time clock.
+1. It takes `void *taskInfo` and returns nothing. `taskInfo` is not the parameter you gave to `AddTask`: get that with `Scheduler::GetParams(taskInfo)`.
+2. It must return: no endless loops. The round ends when all its tasks returned, and on battery the device can only switch off then.
+3. It should be short. Every second it runs costs battery. A sensor that needs a warm-up should be started early in the task and read as late as possible, rather than kept on between rounds.
+4. It must not depend on Wi-Fi: on battery most rounds have no Wi-Fi at all (see [Uploading](uploading.md)).
 
-#### OTA firmware update task
-
-If enabled, the Over The Air (OTA) firmware update task periodically checks for new firmware updates, if enabled. When a new firmware update is found, it will be downloaded and installed. It will then restart once the other tasks are done, and boot the new firmware.
-
-#### Presence detection task
-
-If enabled, the presence detection task measures the number of people present nearby via Bluetooth name requests sent to a list of known static MAC-addresses. Such addresses of people's smartphones should only used after obtaining informed consent of each subject involved. 
-
-For each task time, the total number of unique smartphones that respond to such Bluetooth name requests is counted and this count is placed as a measurement on the [secure upload queue](./measuring.md#adding-a-measurement-to-the-upload-queue). 
-
-In this way, privacy is respected both for people that gave permission to be counted (no individual information about their presence is sent in measurement values, only aggregate information) as well as other persons that are not participating in your measuremetn campaign as subjects (their smartphones don't even get a Bluetooth name request).
-
-### Starting generic tasks
-
-The generic tasks can be added to the [scheduler](./scheduling.md)  in the `main` function of your code:
-
-```cpp title="Starting generic tasks"
-#include <generic_tasks.hpp>
-
-extern "C" void app_main(void)
-{
-	GenericTasks::AddTasksToScheduler();
-
-	Scheduler::Start(); // (1)!
-}
-```
-
-1. `AddTasksToScheduler()` only adds the generic tasks to the scheduler. They will not run until the scheduler is started.
-
-## Create a custom measurement task
-
-Beside generic tasks, more tasks can be added to the scheduler. In your firmware code you can create custom measurement tasks for properties that your device measures, use the scheduler to make sure your specific measurements are done at specific times.
-
-### Rules
-
-A NeedForHeat measurement task is freeRTOS task, that adheres to specific rules and for which you need to add specific information that is used by the NeedForHeat [scheduler](./scheduling.md) .
-
-Any custom NeedForHeat task needs to adhere to these rules:
-
-1. A task is a function that takes a `void *taskInfo`[^taskInfo] as a parameter and should not return anything.
-    ```cpp title="The task takes a void pointer and returns nothing"
-    void ExampleTask(void *taskInfo /* (1)! */) { ... }
-    ```
-    1. Use `taskInfo` here instead of `params`; these are not the parameters that were passed to the task when adding it to the scheduler.
-    [^taskInfo]: Use `taskInfo` here instead of `params`; these are not the parameters that were passed to the task when adding it to the scheduler.
-2. A task should not contain infinite loops and it must return.
-3. The task should be as short as possible. This will maximize the time that the system can sleep and maximize the battery lifetime if your measurement device is powered by batteries.
-
-### Usage of the scheduler
-
-The scheduler makes some convenience functions available to any task. If your custom task is added to the scheduler, it can use any of those functions.
-
-### Scheduling your custom task
-
-When you add your custom task to the scheduler, it will run your task automatically according to a specific interval that you choose:
-
-```cpp title="Adding a task to the scheduler"
-#include <scheduler.hpp>
-
-Scheduler::AddTask(ExampleTask, // (1)!
-	               "Example task", // (2)!
-	               4096, // (3)!
-	               nullptr, // (4)!
-	               1, // (5)!
-	               Scheduler::Interval::MINUTES_10); // (6)!
-```
-
-1. Task function.
-2. Task name.
-3. Stack size.
-4. Parameters passed into task.
-5. Priority.
-6. Interval.
-
-### Example task
-
-```cpp title="An example task that increments a counter and adds it to the secure upload queue"
+```cpp title="Example: a task that measures a counter"
 #include <scheduler.hpp>
 #include <measurements.hpp>
 #include <secure_upload.hpp>
 
-// Get access tot the secure upload queue.
-auto secureUploadQueue = SecureUpload::Queue::GetInstance();
-
 void ExampleTask(void *taskInfo)
 {
-	// "example" is the property name. 
-	// "%d" is how the value must be formatted.
-	// Formatting happens according to printf formatting rules:
-	// see also https://cplusplus.com/reference/cstdio/printf/
-	Measurements::Measurement::AddFormatter("example", "%d");
+    Measurements::Measurement::AddFormatter("example", "%d");
 
-	static int exampleValue = 0;
-	exampleValue++;
+    static int exampleValue = 0;
+    exampleValue++;
 
-	// Create a new measurement with property type "example" 
-	// and the value of exampleValue,
-	// formatted according to the printf specifier "%d".
-	// Note that in this example, the timestamp is not explicitely specified
-	// so in this case, the secure upload queue will 
-	// automatically attach the current task time to this measurement.
-	Measurements::Measurement exampleMeasurement("example", exampleValue);
-
-	// Add the measurement to the queue.
-	secureUploadQueue.AddMeasurement(exampleMeasurement);
+    // No timestamp: the measurement gets the current task time.
+    Measurements::Measurement exampleMeasurement("example", exampleValue);
+    SecureUpload::Queue::GetInstance().AddMeasurement(exampleMeasurement);
 }
 ```
+
+Add it in `app_main()` before `GenericESP32Firmware::Initialize()`:
+
+```cpp
+Scheduler::AddTask(ExampleTask, "Example task", 4096, nullptr, 1, Scheduler::Interval::MINUTES_10);
+GenericTasks::AddTasksToScheduler();
+```
+
+The `SCD41Task` of the [living room module](https://github.com/energiegedrag-nl/needforheat-living-room-module-firmware) is a complete example with a real sensor (single-shot measurement, error handling, three properties).
+
+## Device menu (CoreInk)
+
+On the CoreInk the dial opens a menu: *Status*, *Batterij*, *Batterijpiep*, *Nu meten*, *Scherm verversen*, *Info*, *Wifi opnieuw*, *Herstarten*, and *Smartphones* with presence detection. Your firmware can add lines to the *Status* page with `DeviceMenu::AddStatusLine()`, and a deliberate action that is only possible before provisioning (such as calibrating a sensor outdoors) with `GenericESP32Firmware::SetPreProvisioningAction()`.

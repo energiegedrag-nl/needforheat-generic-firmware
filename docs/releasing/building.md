@@ -1,14 +1,24 @@
 # Building firmware
 
-To build firmware for a NeedForHeat measurement device, first open the root folder of the firmware directory in Visual Studio Code.
+Device firmware is built with PlatformIO, per environment:
 
-## Building firmware
-1. Click the PlatformIO Icon (the little alien in the left of the screen).
-2. Unfold `M5STACK_COREINK` when building for [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk), for other platforms unfold `ESP32DEV`.
-> Do not use the 'ESP32DEV' environment for [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk) board! It does work, but some features specific to the [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk) will not be included in the firmware, which cause problems during run-time.
-3. Click `Upload and Monitor`. 
-> The first time might take a while because PlatformIO needs to install and build the ESP-IDF before it can upload the firmwware.
-4. When it is done uploading, press `CTRL+T` and then `B`, then type `115200` so that it sets the right baud rate and you see text not gibberish.
-5. To provision the device, use [the NeedForHeat app or another app that supports Espressif Unified Provisioning](../provisioning/testing.md).
+| Environment | Board |
+|---|---|
+| `M5STACK_COREINK` | M5Stack CoreInk: screen, dial, real-time clock, power switch, battery monitor, BatteryBASE |
+| `ESP32DEV` | other ESP32 boards; buttons and LED configured by the firmware (`CONFIG_NFH_CUSTOM_GPIO`) |
 
+In Visual Studio Code: the PlatformIO icon, the environment, then *Build* or *Upload and Monitor*. On the command line:
 
+```shell
+pio run -e M5STACK_COREINK                    # build
+pio run -e M5STACK_COREINK -t upload          # build and flash over USB
+pio device monitor                            # serial monitor, 115200 baud
+```
+
+The first build of an environment downloads the toolchain and ESP-IDF and takes several minutes. The build output is in `.pio/build/<environment>/`: `bootloader.bin`, `partitions.bin`, `ota_data_initial.bin` and `firmware.bin`. Their flash offsets follow from `sdkconfig.defaults` (partition table at `0xF000`) and `partitions.csv` (first app at `0x10000`); the Cockpit's firmware mirror derives them from a release in the same way, so you never have to type them.
+
+Build options are described in [Integrate with an existing project](../starting/existing-project.md#build-flags).
+
+## Secure boot and flash encryption
+
+Not in use. The partition table leaves room for a Secure Boot v2 bootloader and reserves `nvs_keys` for NVS encryption, so they can be turned on later without a new layout, but no released firmware uses them, and the Cockpit's flash station refuses builds that do. Burning eFuses cannot be undone: do not experiment with it on devices meant for participants. The device repositories contain `sdkconfig.secure.example` as a starting point; see [TODO #security](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md#security).
