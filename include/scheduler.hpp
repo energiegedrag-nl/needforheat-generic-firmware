@@ -41,6 +41,8 @@ namespace Scheduler
 		uint32_t priority;
 		Interval interval_s;
 		uint32_t id;
+		/** Optional: decides per round whether the task runs, instead of the interval (see SetRunCondition). */
+		bool (*runsThisRound)(time_t roundTime) = nullptr;
 	};
 
 	/**
@@ -73,6 +75,23 @@ namespace Scheduler
 	 * @returns A pointer to the added task. nullptr if the task name was not found.
 	 */
 	Task *GetTask(const std::string &name);
+
+	/**
+	 * Let a function decide per round whether a task runs, instead of its interval: for the upload task, which on
+	 * battery runs at the clock times of the upload schedule plus some extra rounds (a retry, a new firmware version),
+	 * and on mains every round. The task's interval then only describes it. "Run now" still runs it. Call before
+	 * Scheduler::Start().
+	 */
+	void SetRunCondition(const std::string &name, bool (*runsThisRound)(time_t roundTime));
+
+	/**
+	 * Whether the task runs in the round at roundTime (its condition or its interval). Lets code that runs before the
+	 * round (Wi-Fi start) ask whether the upload task will run.
+	 */
+	bool RunsThisRound(const std::string &name, time_t roundTime);
+
+	/** The shortest interval of the tasks without a run condition: the measurement interval (600 s if none). */
+	time_t ShortestInterval();
 
 	/**
 	 * Clear all tasks that were added to the scheduler.

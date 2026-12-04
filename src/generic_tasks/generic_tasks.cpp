@@ -5,6 +5,7 @@
 #include <secure_upload.hpp>
 #include <generic_esp_32.hpp>
 #include <util/round_trace.hpp>
+#include <util/upload_policy.hpp>
 
 #ifdef M5STACK_COREINK
 #include <specific_m5coreink/battery_voltage.hpp>
@@ -41,6 +42,11 @@ namespace GenericTasks
 		PresenceDetection::WaitIfBluetoothActive();
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
 		RoundTrace::Mark(RoundTrace::BluetoothDone);
+
+		// On battery Wi-Fi stays off in rounds without an upload. A device that stays on (mains since this start, or a
+		// round whose power-off failed) can reach an upload moment in a later round: start Wi-Fi for it.
+		if (GenericESP32Firmware::UploadDeferred())
+			GenericESP32Firmware::RequestWifiAttempt();
 
 		secureUploadQueue.Upload();
 		RoundTrace::Mark(RoundTrace::Uploaded);
@@ -155,11 +161,14 @@ namespace GenericTasks
 						   nullptr,
 						   1,
 						   Scheduler::Interval::MINUTES_10);
+		// The upload task has its own interval: on battery the upload schedule (TODO #batch), on mains every round. A
+		// run condition decides per round (GenericESP32Firmware::UploadDueThisRound); the interval describes it.
 		Scheduler::AddTask(UploadTask,
-						   "Upload task",
+						   UPLOAD_TASK_NAME,
 						   4096,
 						   nullptr,
 						   1,
-						   Scheduler::Interval::MINUTES_10);
+						   static_cast<Scheduler::Interval>(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S));
+		Scheduler::SetRunCondition(UPLOAD_TASK_NAME, GenericESP32Firmware::UploadDueThisRound);
 	}
 } // namespace GenericTasks

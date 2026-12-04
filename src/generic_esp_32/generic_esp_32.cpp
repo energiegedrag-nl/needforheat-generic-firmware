@@ -843,54 +843,102 @@ namespace GenericESP32Firmware
             ESP_LOGD(TAG, "Post provisioning tasks ran");
         }
 
-        /**
-         * Start Wi-Fi.
-         *
-         * @returns ESP error.
-         */
-        /**
-         * On battery: upload only once per UploadPolicy::BATTERY_UPLOAD_INTERVAL_S (TODO #batch). A round between
-         * upload moments does not start Wi-Fi at all; its measurements wait in the persistent buffer. Only for a round
-         * started by the RTC alarm: a start by hand (power button, reset, flashing) uploads, and so does a round with a
-         * firmware version the server has not heard of yet (booted_fw).
-         */
-        bool DeferUploadThisRound()
+        // Upload schedule on battery (TODO #batch): the attempt state next to the last successful upload, which
+        // SecureUpload keeps. Written once per upload attempt (about 8 a day on battery).
+        constexpr const char *NVS_KEY_UPLOAD_FAILURES = "up_fail";
+        constexpr const char *NVS_KEY_UPLOAD_RETRY = "up_retry";
+
+        bool ClockSynced(time_t now)
         {
-#ifdef M5STACK_COREINK
-            if (!rtc_woken_by_alarm())
-                return false;
-            std::string reported;
-            if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
-                return false;
-            time_t now = time(nullptr);
             struct tm utc = {};
             gmtime_r(&now, &utc);
-            bool synced = utc.tm_year + 1900 >= 2024;
-            time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
-            uint32_t pending = SecureUpload::PersistentStore::GetInstance().Pending();
-            if (!SecureUpload::PersistentStore::GetInstance().Available())
-                return false; // no buffer on flash: the measurements would be lost at the power-off
-            bool due = UploadPolicy::IsUploadDue(now, last, pending, synced);
-            ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u waiting).", due ? "now" : "later",
-                     static_cast<long long>(last > 0 ? now - last : -1), static_cast<unsigned>(pending));
-            return !due;
+            return utc.tm_year + 1900 >= 2024;
+        }
+
+        /** Local time minus UTC at utc (server offset, else the Dutch rule), for the clock times of the schedule. */
+        int64_t UtcOffsetAt(time_t utc)
+        {
+            std::lock_guard<std::mutex> lock(s_displayOffsetMutex);
+            return LocalTime::Offset_s(utc, DisplayOffsetLocked());
+        }
+
+        UploadPolicy::State LoadUploadState()
+        {
+            UploadPolicy::State state;
+            state.lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+            uint32_t value = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, value) == ESP_OK)
+                state.failures = value;
+            value = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, value) == ESP_OK)
+                state.nextRetry = value;
+            return state;
+        }
+
+        /**
+         * On battery with a buffer on flash the upload follows the schedule; on mains, or without the buffer (the
+         * measurements would be lost at the power-off), every round.
+         */
+        bool UploadFollowsSchedule()
+        {
+#ifdef M5STACK_COREINK
+            return !OnMains() && SecureUpload::PersistentStore::GetInstance().Available();
 #else
             return false;
 #endif
         }
 
+        /** Upload measurement_interval__s, upload_interval__s and upload_offset__s when they changed (NVS reported_iv). */
+        void ReportIntervals()
+        {
+            const time_t now = time(nullptr);
+            if (!ClockSynced(now))
+                return; // the measurements would be dropped as implausible: next start
+            const int measurement = static_cast<int>(Scheduler::ShortestInterval());
+#ifdef M5STACK_COREINK
+            const int upload = static_cast<int>(ScheduledUploadInterval_s()); // on battery; on USB every round
+#else
+            const int upload = measurement; // on mains: every round
+#endif
+            const int offset = static_cast<int>(UploadPolicy::UPLOAD_OFFSET_S);
+            const std::string current = std::to_string(measurement) + "/" + std::to_string(upload) + "/" + std::to_string(offset);
+            std::string reported;
+            if (NVS::Get(NVS_NAMESPACE, "reported_iv", reported) == ESP_OK && reported == current)
+                return;
+            ESP_LOGI(TAG, "Reporting intervals %s (last reported: %s).", current.c_str(),
+                     reported.empty() ? "none" : reported.c_str());
+            Measurements::Measurement::AddFormatter("measurement_interval__s", "%d");
+            Measurements::Measurement::AddFormatter("upload_interval__s", "%d");
+            Measurements::Measurement::AddFormatter("upload_offset__s", "%d");
+            auto &queue = SecureUpload::Queue::GetInstance();
+            queue.AddMeasurement(Measurements::Measurement("measurement_interval__s", measurement, now));
+            queue.AddMeasurement(Measurements::Measurement("upload_interval__s", upload, now));
+            queue.AddMeasurement(Measurements::Measurement("upload_offset__s", offset, now));
+            NVS::Set(NVS_NAMESPACE, "reported_iv", current);
+        }
+
+        /**
+         * Start Wi-Fi.
+         *
+         * @returns ESP error.
+         */
         esp_err_t StartWireless()
         {
             s_wifiStarted = true;
             bool mains = OnMains();
-            if (!s_wifiInitialized && !mains && DeferUploadThisRound())
+            // Wi-Fi is the cost of a round on battery: ask the scheduler whether the upload task runs this round.
+            const bool scheduled = !mains && UploadFollowsSchedule();
+            if (!s_wifiInitialized && scheduled &&
+                !Scheduler::RunsThisRound(GenericTasks::UPLOAD_TASK_NAME, time(nullptr)))
             {
-                // Between upload moments: no Wi-Fi this round. "Nu meten" lifts it (RequestWifiAttempt).
+                // Between upload moments, or waiting to retry: no Wi-Fi this round. "Nu meten" lifts it
+                // (RequestWifiAttempt).
                 s_deferUpload = true;
                 s_skipWifiThisRound = true;
                 return ESP_OK;
             }
-            if (!s_wifiInitialized && !mains)
+            // With the schedule the upload's own backoff (1, 2, 4, 8 rounds) replaces the Wi-Fi search backoff below.
+            if (!s_wifiInitialized && !mains && !scheduled)
             {
                 // On battery after failed searches: skip the search in some rounds (kept across boots in NVS).
                 uint32_t skip = 0;
@@ -922,6 +970,8 @@ namespace GenericESP32Firmware
             s_wifiLostAt.compare_exchange_strong(expected, time(nullptr));
             if (mains)
                 ScheduleReconnect();
+            else if (scheduled)
+                s_skipWifiThisRound = true; // the upload counts this as a failed attempt and backs off
             else
             {
                 uint32_t fails = 0;
@@ -1430,6 +1480,11 @@ namespace GenericESP32Firmware
             }
         }
 
+        // The intervals this firmware works with, next to booted_fw: the server keeps them per device, so they stay known
+        // when the firmware version has long left the mirror (TODO #batch, server-api TODO #interval). Sent when they
+        // differ from the last report: a new version, or (later) new intervals from the server.
+        ReportIntervals();
+
         RoundTrace::Mark(RoundTrace::Ready);
         ESP_LOGI(TAG, "Finished initialization.");
     }
@@ -1526,6 +1581,70 @@ namespace GenericESP32Firmware
     bool UploadDeferred()
     {
         return s_deferUpload;
+    }
+
+    int64_t ScheduledUploadInterval_s()
+    {
+        return UploadPolicy::EffectiveUploadInterval(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S,
+                                                      Scheduler::ShortestInterval());
+    }
+
+    bool UploadDueThisRound(time_t roundTime)
+    {
+        if (!UploadFollowsSchedule())
+            return true; // on mains (or without a buffer on flash): every round
+#ifdef M5STACK_COREINK
+        if (!rtc_woken_by_alarm())
+            return true; // a start by hand (power button, reset, flashing) uploads
+#endif
+        std::string reported;
+        if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
+            return true; // the server has not heard of this version yet (booted_fw, intervals)
+        const time_t now = roundTime > 0 ? roundTime : time(nullptr);
+        const auto state = LoadUploadState();
+        const int64_t interval = ScheduledUploadInterval_s();
+        const bool halfFull = SecureUpload::PersistentStore::GetInstance().Fill() >= 0.5;
+        const bool due = UploadPolicy::IsUploadDue(now, state, ClockSynced(now), UtcOffsetAt(now), interval, halfFull);
+        ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u failed, %u waiting).", due ? "now" : "later",
+                 static_cast<long long>(state.lastUpload > 0 ? now - state.lastUpload : -1),
+                 static_cast<unsigned>(state.failures),
+                 static_cast<unsigned>(SecureUpload::PersistentStore::GetInstance().Pending()));
+        return due;
+    }
+
+    void RecordUploadAttempt(bool success)
+    {
+        const time_t now = time(nullptr);
+        auto before = LoadUploadState();
+        auto after = UploadPolicy::AfterAttempt(before, success, now, UtcOffsetAt(now), ScheduledUploadInterval_s(),
+                                                Scheduler::ShortestInterval());
+        if (after.failures != before.failures)
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, after.failures);
+        if (after.nextRetry != before.nextRetry)
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, static_cast<uint32_t>(after.nextRetry));
+        if (!success)
+            ESP_LOGW(TAG, "Upload failed (%u in a row); next try not before %lld s from now.",
+                     static_cast<unsigned>(after.failures), static_cast<long long>(after.nextRetry - now));
+    }
+
+    bool UploadsFailing()
+    {
+        uint32_t failures = 0;
+        return NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, failures) == ESP_OK && failures > 0;
+    }
+
+    time_t NextUploadMoment()
+    {
+        if (!UploadFollowsSchedule())
+            return 0;
+        const time_t now = time(nullptr);
+        if (!ClockSynced(now))
+            return 0;
+        auto state = LoadUploadState();
+        int64_t next = UploadPolicy::NextSlotAfter(now, UtcOffsetAt(now), ScheduledUploadInterval_s());
+        if (state.failures > 0 && state.nextRetry > now && state.nextRetry < next)
+            next = state.nextRetry;
+        return static_cast<time_t>(next);
     }
 
     void RequestWifiAttempt()
@@ -1641,6 +1760,8 @@ namespace GenericESP32Firmware
                 lines.push_back("Wifi weg sinds " + clock(s_wifiLostAt));
             if (s_nextWifiAttemptAt > 0)
                 lines.push_back("Nieuwe poging " + clock(s_nextWifiAttemptAt));
+            else if (s_deferUpload && NextUploadMoment() > 0)
+                lines.push_back("Volgende upload " + clock(NextUploadMoment()));
             else if (s_deferUpload)
                 lines.push_back("Wifi uit tot upload");
             else if (s_skipWifiThisRound)
@@ -1728,13 +1849,16 @@ namespace GenericESP32Firmware
 
     namespace
     {
-    /** For "late" on the screen: the measurement interval of the devices with a screen (living room module). */
-    constexpr int64_t MEASUREMENT_INTERVAL_FOR_SCREEN_S = 10 * 60;
+    /** For "late" on the screen: the measurement interval (the shortest task interval). */
+    int64_t MeasurementIntervalForScreen_s()
+    {
+        return static_cast<int64_t>(Scheduler::ShortestInterval());
+    }
 
-    /** The upload interval that applies now: every round on mains, once per few hours on battery. */
+    /** The upload interval that applies now: every round on mains, the upload schedule on battery. */
     int64_t UploadIntervalForScreen_s()
     {
-        return OnMains() ? MEASUREMENT_INTERVAL_FOR_SCREEN_S : UploadPolicy::BATTERY_UPLOAD_INTERVAL_S;
+        return OnMains() ? MeasurementIntervalForScreen_s() : ScheduledUploadInterval_s();
     }
 
     void DrawStatus(Screen::Status status, time_t measured)
@@ -1749,7 +1873,7 @@ namespace GenericESP32Firmware
             time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
             time_t nowForWifi = time(nullptr);
             bool recentUpload = last > 0 && !UploadPolicy::IsUploadLate(nowForWifi, last, UploadIntervalForScreen_s(),
-                                                                        MEASUREMENT_INTERVAL_FOR_SCREEN_S);
+                                                                        MeasurementIntervalForScreen_s());
             status.wifiConnected = associated || recentUpload;
         }
         // The header shows the date, not a clock: the screen only refreshes with a measurement, so a time of day there
@@ -1808,7 +1932,7 @@ namespace GenericESP32Firmware
             auto pending = SecureUpload::PersistentStore::GetInstance().Pending();
             time_t lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
             bool late = UploadPolicy::IsUploadLate(now, lastUpload, UploadIntervalForScreen_s(),
-                                                   MEASUREMENT_INTERVAL_FOR_SCREEN_S);
+                                                   MeasurementIntervalForScreen_s());
             if (pending > 0 && late)
             {
                 // Cloud with a stroke: the planned upload did not succeed; measurements wait on the device.

@@ -117,6 +117,7 @@ static void TestBasics()
     FlashLog log(flash);
     CHECK(log.Mount(), "mount empty");
     CHECK(log.GetStats().pending == 0, "empty");
+    CHECK(log.Fill() == 0, "fill empty");
     for (uint32_t id = 1; id <= 100; id++)
         CHECK(log.Append(Payload(id).data(), Payload(id).size()), "append %u", id);
     CHECK(log.GetStats().pending == 100, "pending %zu", log.GetStats().pending);
@@ -134,6 +135,7 @@ static void TestBasics()
     CHECK(rest.size() == 70 && IdOf(rest.front(), ok) == 31 && IdOf(rest.back(), ok) == 100, "rest");
     again.Consume(rest);
     CHECK(again.GetStats().pending == 0, "all consumed");
+    CHECK(again.Fill() > 0 && again.Fill() <= 1.0 / 8 + 1e-9, "only the head sector in use: %f", again.Fill());
     CHECK(!again.Append("", 0), "empty record rejected");
     std::vector<uint8_t> big(again.MaxPayload() + 1, 1);
     CHECK(!again.Append(big.data(), big.size()), "too large rejected");

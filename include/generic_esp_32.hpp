@@ -92,6 +92,26 @@ namespace GenericESP32Firmware
     bool UploadDeferred();
 
     /**
+     * Run condition of the upload task (Scheduler::SetRunCondition). On mains every round. On battery at the clock
+     * times of the upload schedule (UploadPolicy), plus: a start by hand, a firmware version the server has not heard
+     * of, a buffer half full; after a failed upload a retry after 1, 2, 4, 8 ... rounds, at most up to the next upload
+     * moment.
+     */
+    bool UploadDueThisRound(time_t roundTime);
+
+    /** The upload task tried to upload: keep the result for the retry backoff (NVS). */
+    void RecordUploadAttempt(bool success);
+
+    /** True after a failed upload until the next successful one. */
+    bool UploadsFailing();
+
+    /** The upload interval on battery (TODO #batch), checked against the measurement interval. */
+    int64_t ScheduledUploadInterval_s();
+
+    /** When the next upload is planned on battery (0: every round, or the clock is not known), for the screen. */
+    time_t NextUploadMoment();
+
+    /**
      * Blink an LED on the device.
      *
      * @param gpioNum GPIO number where LED is connected.

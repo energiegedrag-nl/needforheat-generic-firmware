@@ -289,6 +289,20 @@ namespace
 				 s.footerLeft = "icon:uploaded verstuurd 22:00";
 				 l.DrawStatus(s);
 			 }},
+			{"31-batch-sent-yesterday", [](ScreenLayout &l)
+			 {
+				 // Upload intervals up to 24 h: the weekday when the last upload was not today.
+				 ScreenLayout::Status s;
+				 s.date = "wo 9 dec 08:10";
+				 s.battery = 3;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "1240";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "21,5°C"}, {"icon:humidity", "45%"}};
+				 s.footerLeft = "icon:uploaded verstuurd di 23:50";
+				 s.footerRight = "accu"; // left out when it does not fit next to the upload status
+				 l.DrawStatus(s);
+			 }},
 		};
 		return samples;
 	}
