@@ -1431,15 +1431,20 @@ namespace GenericESP32Firmware
             RoundTrace::ArmWatchdog(START_WATCHDOG_S);
         }
 
-        // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu only, not
-        // for a round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of
-        // pairing a phone). Open the menu now, before Wi-Fi and activation: after them it took seconds (4-12-2026).
-        // "Nu meten" in the menu still measures; the next round comes at its time.
+        // A start by hand of a paired module opens the menu, not a round: on USB the wheel press that wakes it from its
+        // sleep between rounds, on battery the power button that switches it on (off between rounds). Before
+        // 4-12-2026 such a start measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
+        // phone; on battery it showed "Opgestart" and measured until 4-12-2026 (evening). Open the menu now, before Wi-Fi and
+        // activation: after them it took seconds. "Nu meten" in the menu still measures; the next round comes at its
+        // time. A restart by the firmware itself (watchdog, crash, "Wifi opnieuw") is no power-on and still measures.
+        const bool provisioned = !GetBearer().empty();
         const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
-                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && !GetBearer().empty();
-        if (wheelWake)
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && provisioned;
+        const bool buttonPowerOn = esp_reset_reason() == ESP_RST_POWERON && !rtc_woken_by_alarm() && provisioned;
+        const bool menuStart = wheelWake || buttonPowerOn;
+        if (menuStart)
         {
-            ESP_LOGI(TAG, "Woken by the wheel press: opening the menu.");
+            ESP_LOGI(TAG, "%s: opening the menu.", wheelWake ? "Woken by the wheel press" : "Switched on by hand");
             StartDial();
             DeviceMenu::Open();
         }
@@ -1477,7 +1482,7 @@ namespace GenericESP32Firmware
         if (GetBearer().empty())
             HandleActivationFailure(); // does not return
 
-        StartDial(); // done already after a wheel wake
+        StartDial(); // done already after a start by hand (menuStart)
 
 #ifdef M5STACK_COREINK
         // On battery the module is off between rounds and the RTC alarm switches it on for the next one. Such a start
@@ -1492,9 +1497,9 @@ namespace GenericESP32Firmware
                                esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
         const bool scheduledRound = rtc_woken_by_alarm() || timerWake;
         if (!scheduledRound && !wheelWake)
-            RefreshInfoURL();
+            RefreshInfoURL(); // also after a power-on by hand: the info page may have changed while it was off
         Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        if (!s_pairingShown && !scheduledRound && !wheelWake)
+        if (!s_pairingShown && !scheduledRound && !menuStart)
         {
             Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
@@ -1724,8 +1729,12 @@ namespace GenericESP32Firmware
 
         // The last overview, kept through deep sleep (on USB the module sleeps between rounds; RTC memory stays). A
         // wake by the wheel press does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
-        // the module had just been paired (4-12-2026). Fields joined by SEP; cleared at a power-on (not on battery,
-        // where every start is a power-on and measures).
+        // the module had just been paired (4-12-2026). Fields joined by SEP. On battery the module is off between
+        // rounds and RTC memory is lost, while switching it on by hand opens the menu without measuring (4-12-2026):
+        // a copy in NVS gives that menu its overview back too. Written when the text changes, so at most once per
+        // measurement: a few hundred bytes every 10 minutes, which the 48 KB NVS partition spreads over its pages.
+        constexpr const char *NVS_SAVED_STATUS_KEY = "last_status";
+        constexpr const char *NVS_SAVED_STATUS_TIME_KEY = "last_status_t";
         constexpr uint32_t SAVED_STATUS_MAGIC = 0x4E465353; // "NFSS"
         constexpr char SAVED_STATUS_SEP = '\x1e';
         RTC_DATA_ATTR uint32_t s_savedStatusMagic;
@@ -1761,15 +1770,32 @@ namespace GenericESP32Firmware
                 s_savedStatusMagic = 0; // too long to keep: closing a menu after a wheel wake shows the fallback text
                 return;
             }
+            const bool changed = s_savedStatusMagic != SAVED_STATUS_MAGIC || text != s_savedStatus;
             std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
             s_savedStatusTime = measured;
             s_savedStatusMagic = SAVED_STATUS_MAGIC;
+            if (changed)
+            {
+                NVS::Set(NVS_NAMESPACE, NVS_SAVED_STATUS_KEY, text);
+                NVS::Set(NVS_NAMESPACE, NVS_SAVED_STATUS_TIME_KEY, static_cast<uint32_t>(measured));
+            }
         }
 
         bool RestoreStatus(Screen::Status &status, time_t &measured)
         {
             if (s_savedStatusMagic != SAVED_STATUS_MAGIC)
-                return false;
+            {
+                // After a power-off (battery): the copy in NVS.
+                std::string text;
+                uint32_t time = 0;
+                if (NVS::Get(NVS_NAMESPACE, NVS_SAVED_STATUS_KEY, text) != ESP_OK ||
+                    NVS::Get(NVS_NAMESPACE, NVS_SAVED_STATUS_TIME_KEY, time) != ESP_OK || text.empty() ||
+                    text.size() >= sizeof(s_savedStatus))
+                    return false;
+                std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
+                s_savedStatusTime = time;
+                s_savedStatusMagic = SAVED_STATUS_MAGIC;
+            }
             s_savedStatus[sizeof(s_savedStatus) - 1] = '\0';
             std::vector<std::string> fields;
             std::string field;
@@ -1835,7 +1861,7 @@ namespace GenericESP32Firmware
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             haveStatus = s_haveStatus;
             if (!haveStatus && RestoreStatus(s_lastStatus, s_lastStatusTime))
-                haveStatus = s_haveStatus = true; // the overview from before the deep sleep (wheel wake on USB)
+                haveStatus = s_haveStatus = true; // the overview from before the sleep or power-off (start by hand)
             if (haveStatus)
             {
                 status = s_lastStatus;
@@ -2020,14 +2046,16 @@ namespace GenericESP32Firmware
         bool synchronised = today.tm_year + 1900 >= 2024;
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
-        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11); not
-        // shown before a smartphone is paired. Missing before 4-12-2026: the scan counted them but only uploaded.
+        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11).
+        // Always there with presence detection: "-" before a smartphone is paired (or before the first scan), so the
+        // tile does not look like "nobody home". Until 4-12-2026 (evening) it was left out without a paired smartphone, which
+        // looked like a missing tile.
         {
             const int persons = PresenceDetection::LastOccupancy();
             const bool hasPersonTile = std::any_of(status.tiles.begin(), status.tiles.end(),
                                                    [](const auto &tile) { return tile.first == "icon:person"; });
-            if (persons >= 0 && !hasPersonTile && status.tiles.size() < 3)
-                status.tiles.emplace_back("icon:person", std::to_string(persons));
+            if (!hasPersonTile && status.tiles.size() < 3)
+                status.tiles.emplace_back("icon:person", persons >= 0 ? std::to_string(persons) : std::string("-"));
         }
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
 
