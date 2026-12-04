@@ -248,14 +248,18 @@ namespace M5StackCoreInk
             // drained in 10 h). Asleep the ESP32 draws microamps, does not brown out and cannot restart: on battery the
             // power simply goes and the RTC alarm switches the module on for the next round.
             // When the power stays (USB, or something else holds it) the timer wakes it shortly before the next round,
-            // or the wheel press (GPIO38) for "Nu meten"; the start then sees the deep-sleep wake (CheckWakeFromPowerOff).
+            // or turning the wheel up (GPIO37, ext0) or down (GPIO39, ext1) for the menu; the start then sees the
+            // deep-sleep wake (CheckWakeFromPowerOff). Turning, not pressing (until 4-12-2026: the press, GPIO38): the
+            // menu opens the same way awake and asleep, and the power button switches a module that is off on.
+            // The ESP32 has two such wake sources for low levels, so the press no longer wakes it.
             int64_t sleep_s = inactiveTime_s > 2 * DEEP_SLEEP_EARLY_s ? inactiveTime_s - DEEP_SLEEP_EARLY_s : inactiveTime_s;
             s_deepSleepMagic = DEEP_SLEEP_MAGIC;
             gpio_hold_en(GPIO_NUM_1);
             gpio_hold_en(GPIO_NUM_12);
             gpio_deep_sleep_hold_en();
             esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleep_s) * FACTOR_s_TO_uS);
-            esp_sleep_enable_ext0_wakeup(GPIO_NUM_38, 0);
+            esp_sleep_enable_ext0_wakeup(GPIO_NUM_37, 0);
+            esp_sleep_enable_ext1_wakeup(1ULL << GPIO_NUM_39, ESP_EXT1_WAKEUP_ANY_LOW); // one pin: low wakes
             esp_deep_sleep_start();
         }
     }

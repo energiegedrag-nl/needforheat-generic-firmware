@@ -1431,20 +1431,21 @@ namespace GenericESP32Firmware
             RoundTrace::ArmWatchdog(START_WATCHDOG_S);
         }
 
-        // A start by hand of a paired module opens the menu, not a round: on USB the wheel press that wakes it from its
-        // sleep between rounds, on battery the power button that switches it on (off between rounds). Before
+        // A start by hand of a paired module opens the menu, not a round: on USB turning the wheel up or down, which
+        // wakes it from its sleep between rounds, on battery the power button that switches it on (off between rounds). Before
         // 4-12-2026 such a start measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
         // phone; on battery it showed "Opgestart" and measured until 4-12-2026 (evening). Open the menu now, before Wi-Fi and
         // activation: after them it took seconds. "Nu meten" in the menu still measures; the next round comes at its
         // time. A restart by the firmware itself (watchdog, crash, "Wifi opnieuw") is no power-on and still measures.
         const bool provisioned = !GetBearer().empty();
+        const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
         const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
-                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && provisioned;
+                               (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1) && provisioned;
         const bool buttonPowerOn = esp_reset_reason() == ESP_RST_POWERON && !rtc_woken_by_alarm() && provisioned;
         const bool menuStart = wheelWake || buttonPowerOn;
         if (menuStart)
         {
-            ESP_LOGI(TAG, "%s: opening the menu.", wheelWake ? "Woken by the wheel press" : "Switched on by hand");
+            ESP_LOGI(TAG, "%s: opening the menu.", wheelWake ? "Woken by the wheel" : "Switched on by hand");
             StartDial();
             DeviceMenu::Open();
         }
@@ -1728,7 +1729,7 @@ namespace GenericESP32Firmware
         void DrawStatus(Screen::Status status, time_t measured);
 
         // The last overview, kept through deep sleep (on USB the module sleeps between rounds; RTC memory stays). A
-        // wake by the wheel press does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
+        // wake by the wheel does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
         // the module had just been paired (4-12-2026). Fields joined by SEP. On battery the module is off between
         // rounds and RTC memory is lost, while switching it on by hand opens the menu without measuring (4-12-2026):
         // a copy in NVS gives that menu its overview back too. Written when the text changes, so at most once per
