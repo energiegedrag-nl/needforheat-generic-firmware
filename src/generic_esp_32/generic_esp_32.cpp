@@ -255,6 +255,10 @@ namespace GenericESP32Firmware
 
         // Forward declare.
         std::string GetBearer();
+#ifdef M5STACK_COREINK
+        void ShowProvisioningQR(bool poweredOn = true);
+#endif
+
 
         /** HTTP status of the last activation attempt (0: none or no connection), for the screen. */
         static int s_lastActivationStatus = 0;
@@ -347,8 +351,11 @@ namespace GenericESP32Firmware
                 // Device was provisioned and activated.
                 Screen::Instance().DisplayInfoQR();
             }
-            // If the device was not provisioned and activated,
-            // the provisioning QR will still be on screen.
+            else if (s_provisioningScreen)
+            {
+                // Not provisioned: the QR code stays, marked "Uit" so the participant switches the device on first.
+                ShowProvisioningQR(false);
+            }
 
             // Let the refresh finish and power the panel down before the power is cut.
             Screen::Instance().PrepareForPowerOff();
@@ -358,6 +365,8 @@ namespace GenericESP32Firmware
             vTaskDelay(Delay::MilliSeconds(500));
             powerpin_restore_buttons();
             powerpin_restore_console();
+            if (bearer.empty() && s_provisioningScreen)
+                ShowProvisioningQR(true); // on USB it is still on
         }
 #endif // M5STACK_COREINK
 
@@ -986,10 +995,10 @@ namespace GenericESP32Firmware
         }
 
 #if M5STACK_COREINK
-        void ShowProvisioningQR()
+        void ShowProvisioningQR(bool poweredOn)
         {
             Screen::Instance().DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
-                                           esp_app_get_description()->version);
+                                           esp_app_get_description()->version, poweredOn);
         }
 
         void PreActionTask(void *)
