@@ -46,8 +46,8 @@ constexpr uint64_t FACTOR_s_TO_uS = 1000000;
 constexpr int64_t DEEP_SLEEP_EARLY_s = 5;
 constexpr uint32_t DEEP_SLEEP_MAGIC = 0x4E464844; // "NFHD"
 
-// Dial in use: stay on until this long after the last turn or press, then the overview and the power-off.
-constexpr int DIAL_IDLE_s = 30;
+// Dial in use: stay on until DeviceMenu::IdleBeforePowerOff_s() after the last turn or press (30 s, 2 min in the
+// smartphones list), then the overview and the power-off.
 
 namespace
 {
@@ -118,7 +118,7 @@ namespace M5StackCoreInk
     }
 
     /**
-     * Before a power-off: wait while the dial is in use, until DIAL_IDLE_s after the last turn or press (each one
+     * Before a power-off: wait while the dial is in use, until DeviceMenu::IdleBeforePowerOff_s() after the last turn or press (each one
      * extends it), then close the menu so the overview is on the screen. Before 4-12-2026 the module switched off right
      * after its round, also with the menu open: it was gone halfway the menu, with the menu left on the e-ink.
      *
@@ -129,19 +129,20 @@ namespace M5StackCoreInk
     {
         while (true)
         {
+            const int idle_s = DeviceMenu::IdleBeforePowerOff_s();
             int since_s = DeviceMenu::SecondsSinceInput();
-            if (since_s >= DIAL_IDLE_s)
+            if (since_s >= idle_s)
                 break;
             time_t untilNext_s = nextTaskTime_s - time(nullptr);
-            if (untilNext_s <= DIAL_IDLE_s - since_s)
+            if (untilNext_s <= idle_s - since_s)
             {
                 // The next round comes first: stay on until it (menu as it is), it waits again after its tasks.
                 if (untilNext_s > 0)
                     Scheduler::DelayOrRunNow(Delay::Seconds(untilNext_s));
                 return true;
             }
-            ESP_LOGI(TAG, "Dial used %d s ago: switching off in %d s at the earliest.", since_s, DIAL_IDLE_s - since_s);
-            if (Scheduler::DelayOrRunNow(Delay::Seconds(DIAL_IDLE_s - since_s)))
+            ESP_LOGI(TAG, "Dial used %d s ago: switching off in %d s at the earliest.", since_s, idle_s - since_s);
+            if (Scheduler::DelayOrRunNow(Delay::Seconds(idle_s - since_s)))
                 return true;
         }
         if (DeviceMenu::IsOpen())

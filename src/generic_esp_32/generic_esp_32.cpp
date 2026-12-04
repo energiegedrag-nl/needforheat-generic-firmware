@@ -10,6 +10,7 @@
 #include <esp_sntp.h>
 #include <esp_app_desc.h>
 #include <esp_rom_crc.h>
+#include <esp_sleep.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
@@ -1452,10 +1453,20 @@ namespace GenericESP32Firmware
         // the overview is back within a minute instead of at the next interval (up to 10 minutes of "wait"). Right
         // after pairing the "Koppelen" steps stay until the first measurement, which PostProvisioning sends.
         const bool scheduledRound = rtc_woken_by_alarm();
-        if (!scheduledRound)
+        // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu, not for a
+        // round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
+        // phone). "Nu meten" in the menu still measures; the next round comes at its time.
+        const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0;
+        if (!scheduledRound && !wheelWake)
             RefreshInfoURL();
         Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        if (!s_pairingShown && !scheduledRound)
+        if (wheelWake && !s_pairingShown)
+        {
+            ESP_LOGI(TAG, "Woken by the wheel press: opening the menu.");
+            DeviceMenu::Open();
+        }
+        else if (!s_pairingShown && !scheduledRound)
         {
             Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
