@@ -73,29 +73,27 @@
 #define WIFI_CONNECTED_EVENT BIT0
 #define WIFI_DISCONNECTED_EVENT BIT1
 
-// Server selection. CONFIG_TWOMES_SERVER_HOSTNAME takes precedence, so a build can point to its own server
-// without code changes, e.g. in platformio.ini:
+// Server selection. The app chooses the server during provisioning (custom endpoint "nfh-config"), so one build
+// serves the test and the production server. The device accepts only the built-in server and the alternatives below.
+// The built-in server is the default for an app that sends no choice: production, unless a build for another
+// deployment sets its own (and then its own alternatives), e.g. in platformio.ini:
 //   build_flags = '-D CONFIG_TWOMES_SERVER_HOSTNAME="api.example.org"'
+//                 '-D CONFIG_TWOMES_ALT_SERVER_HOSTNAMES="api.tst.example.org"'
+// (Before 4-12-2026 a build had to set CONFIG_TWOMES_TEST_SERVER or CONFIG_TWOMES_PRODUCTION_SERVER; both are gone.)
 #if defined(CONFIG_TWOMES_SERVER_HOSTNAME)
 constexpr const char *TWOMES_SERVER_HOSTNAME = CONFIG_TWOMES_SERVER_HOSTNAME;
-constexpr const char *TWOMES_SERVER = "https://" CONFIG_TWOMES_SERVER_HOSTNAME;
-#elif defined(CONFIG_TWOMES_TEST_SERVER)
-constexpr const char *TWOMES_SERVER_HOSTNAME = "api.tst.energiegedrag.nl";
-constexpr const char *TWOMES_SERVER = "https://api.tst.energiegedrag.nl";
-#elif defined(CONFIG_TWOMES_PRODUCTION_SERVER)
-constexpr const char *TWOMES_SERVER_HOSTNAME = "api.energiegedrag.nl";
-constexpr const char *TWOMES_SERVER = "https://api.energiegedrag.nl";
 #else
-#error "No server configured: define CONFIG_TWOMES_SERVER_HOSTNAME, CONFIG_TWOMES_TEST_SERVER or CONFIG_TWOMES_PRODUCTION_SERVER"
+constexpr const char *TWOMES_SERVER_HOSTNAME = "api.energiegedrag.nl";
 #endif
 
-// Other servers this device may be pointed to during provisioning (custom endpoint "nfh-config"), e.g. a
-// test server next to production. Comma-separated host names; only these and TWOMES_SERVER_HOSTNAME are accepted:
-//   build_flags = '-D CONFIG_TWOMES_ALT_SERVER_HOSTNAMES="api.tst.energiegedrag.nl"'
+// Other servers the app may choose during provisioning. Comma-separated host names. Default: the test server next
+// to the default production server; none next to a server of your own.
 #if defined(CONFIG_TWOMES_ALT_SERVER_HOSTNAMES)
 constexpr const char *TWOMES_ALT_SERVER_HOSTNAMES = CONFIG_TWOMES_ALT_SERVER_HOSTNAMES;
-#else
+#elif defined(CONFIG_TWOMES_SERVER_HOSTNAME)
 constexpr const char *TWOMES_ALT_SERVER_HOSTNAMES = "";
+#else
+constexpr const char *TWOMES_ALT_SERVER_HOSTNAMES = "api.tst.energiegedrag.nl";
 #endif
 constexpr const char *PROV_CONFIG_ENDPOINT = "nfh-config";
 
