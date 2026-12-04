@@ -55,6 +55,7 @@
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
 #include <control_panel.hpp>
+#include <presence_detection.hpp> // LastOccupancy: the person tile
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
 #if defined(CONFIG_TWOMES_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
 #include <device_menu.hpp> // the CoreInk dial menu, also without presence detection (P1 firmware)
@@ -1812,6 +1813,12 @@ namespace GenericESP32Firmware
         DrawStatus(status, now);
     }
 
+    bool OverviewShown()
+    {
+        std::lock_guard<std::mutex> lock(s_lastStatusMutex);
+        return s_haveStatus;
+    }
+
     void RefreshStatus()
     {
         Screen::Status status;
@@ -2004,6 +2011,18 @@ namespace GenericESP32Firmware
         struct tm today;
         LocalTimeForScreen(now, today); // the clock runs in UTC; people read local time
         bool synchronised = today.tm_year + 1900 >= 2024;
+
+#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11); not
+        // shown before a smartphone is paired. Missing before 4-12-2026: the scan counted them but only uploaded.
+        {
+            const int persons = PresenceDetection::LastOccupancy();
+            const bool hasPersonTile = std::any_of(status.tiles.begin(), status.tiles.end(),
+                                                   [](const auto &tile) { return tile.first == "icon:person"; });
+            if (persons >= 0 && !hasPersonTile && status.tiles.size() < 3)
+                status.tiles.emplace_back("icon:person", std::to_string(persons));
+        }
+#endif // CONFIG_TWOMES_PRESENCE_DETECTION
 
         // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
         // battery is nearly or completely empty (e-ink keeps that image when the device stops).

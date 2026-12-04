@@ -156,6 +156,9 @@ namespace GenericESP32Firmware
     /** Draw the last overview again with fresh upload state (called after each upload); nothing before the first. */
     void RefreshStatus();
 
+    /** The device gave an overview in this start (DisplayStatus): RefreshStatus then redraws it, not a message. */
+    bool OverviewShown();
+
     /** Lines of the Status page of the device menu (DeviceMenu): name, firmware, server, Wi-Fi, uploads. */
     std::vector<std::string> MenuStatusLines();
 
