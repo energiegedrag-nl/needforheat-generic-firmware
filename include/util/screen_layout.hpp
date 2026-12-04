@@ -84,7 +84,7 @@ public:
 	std::string DrawBlank();
 	std::string DrawQR(const std::string &payload, int padding, const std::string &text);
 	std::string DrawProvisioningQR(const std::string &payload, const std::string &deviceName,
-								   const std::string &displayName, const std::string &version);
+								   const std::string &displayName, const std::string &version, bool poweredOn = true);
 	std::string DrawSteps(const std::string &title, const std::string &titleRight, const std::vector<Step> &steps,
 						  const std::string &message, const std::string &footer);
 	std::string DrawMessage(const std::string &title, const std::vector<std::string> &paragraphs,

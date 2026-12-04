@@ -5,6 +5,7 @@
 #include <specific_m5coreink/powerpin.h>
 #include <util/delay.hpp>
 #include <util/screen.hpp>
+#include "../scheduler/platform_m5stack_coreink.hpp"
 
 constexpr const char *TAG = "PowerOffTimeout";
 
@@ -14,36 +15,31 @@ namespace M5CoreInkSpecific
     {
         void TimoutFunction(void *pvParams)
         {
-            auto timeout = static_cast<int *>(pvParams);
+            auto timeout = static_cast<const PowerOffTimeout *>(pvParams);
 
-            vTaskDelay(Delay::Seconds(*timeout));
+            vTaskDelay(Delay::Seconds(timeout->TimeoutSeconds()));
 
             ESP_LOGD(TAG, "PowerOffTimeout");
+            // The screen of a switched-off module: until 4-12-2026 it kept "Scan met app · Aan" while it was off.
+            timeout->BeforePowerOff();
             // Let the screen finish its refresh and put the panel to sleep, so the provisioning QR code stays
             // sharp after the power is cut.
             Screen::Instance().PrepareForPowerOff();
 
-            // Power off the M5CoreINK.
-            powerpin_reset();
-
-            // Still running: USB keeps it on. Buttons and serial log back.
-            vTaskDelay(Delay::MilliSeconds(500));
-            powerpin_restore_buttons();
-            powerpin_restore_console();
-
-            vTaskDelete(nullptr);
+            // Power off the M5CoreINK: off until the power button, also on USB (asleep). Does not return.
+            M5StackCoreInk::SwitchOff();
         }
     } // namespace
 
-    PowerOffTimeout::PowerOffTimeout(int timeout_s)
-        : m_timeout_s(timeout_s) {}
+    PowerOffTimeout::PowerOffTimeout(int timeout_s, void (*beforePowerOff)())
+        : m_timeout_s(timeout_s), m_beforePowerOff(beforePowerOff), m_taskHandle(nullptr) {}
 
     void PowerOffTimeout::Start()
     {
         auto err = xTaskCreatePinnedToCore(TimoutFunction,
                                            "PowerOffTimeout",
                                            4096,
-                                           static_cast<void *>(&m_timeout_s),
+                                           const_cast<PowerOffTimeout *>(this),
                                            1,
                                            &m_taskHandle,
                                            APP_CPU_NUM);

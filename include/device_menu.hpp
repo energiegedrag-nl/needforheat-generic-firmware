@@ -65,7 +65,7 @@ namespace DeviceMenu
     int SecondsSinceInput();
 
     /**
-     * Open the menu as if the dial was used: after a wake by the wheel press (deep sleep on USB), which should show
+     * Open the menu as if the dial was used: after a wake by the wheel (deep sleep on USB) or a power-on by hand, which should show
      * the menu, not start a round.
      */
     void Open();

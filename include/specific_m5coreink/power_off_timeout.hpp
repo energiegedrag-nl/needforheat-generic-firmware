@@ -24,8 +24,9 @@ namespace M5CoreInkSpecific
          * The device will power off after the timeout.
          *
          * @param timeout_s Timout in seconds.
+         * @param beforePowerOff Optional: draws the screen for the switched-off module (e.g. the QR code marked "Uit").
          */
-        PowerOffTimeout(int timeout_s);
+        PowerOffTimeout(int timeout_s, void (*beforePowerOff)() = nullptr);
 
         /**
          * Start the timout.
@@ -43,8 +44,17 @@ namespace M5CoreInkSpecific
          */
         void Cancel();
 
+        /** For the timeout task. */
+        int TimeoutSeconds() const { return m_timeout_s; }
+        void BeforePowerOff() const
+        {
+            if (m_beforePowerOff != nullptr)
+                m_beforePowerOff();
+        }
+
     private:
         int m_timeout_s;
+        void (*m_beforePowerOff)();
 
         TaskHandle_t m_taskHandle;
     };

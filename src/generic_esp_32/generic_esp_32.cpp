@@ -146,6 +146,8 @@ namespace GenericESP32Firmware
         static volatile bool s_preActionRunning = false;
         static volatile TickType_t s_preConfirmUntil = 0; // confirmation possible until this tick; 0: not asked
         static volatile bool s_preAskShown = false;      // the countdown task of the question is running
+        static volatile bool s_dialHintShown = false;    // "Nog niet gekoppeld" is on the screen (dial before pairing)
+        constexpr int DIAL_HINT_S = 15;
         static std::string s_provisioningQrPayload;
         constexpr int PRE_ACTION_CONFIRM_S = 30;
 #endif // M5STACK_COREINK
@@ -247,7 +249,9 @@ namespace GenericESP32Firmware
         // Not a global reference to Screen::Instance(): that would build the screen (LovyanGFX init, vTaskDelay) during
         // static initialisation, before the FreeRTOS scheduler runs, and crash at boot on ESP-IDF 6.
 
-        static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S);
+        void ShowSwitchedOffScreen(); // the provisioning QR code marked "Uit", when it is on the screen
+        static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S,
+                                                                    ShowSwitchedOffScreen);
 
         static std::string s_provisioningSsid;
         static bool s_appConnectedShown = false; // "1 van 3" shown after the app connected
@@ -255,6 +259,10 @@ namespace GenericESP32Firmware
 
         // Forward declare.
         std::string GetBearer();
+#ifdef M5STACK_COREINK
+        void ShowProvisioningQR(bool poweredOn = true);
+#endif
+
 
         /** HTTP status of the last activation attempt (0: none or no connection), for the screen. */
         static int s_lastActivationStatus = 0;
@@ -347,17 +355,16 @@ namespace GenericESP32Firmware
                 // Device was provisioned and activated.
                 Screen::Instance().DisplayInfoQR();
             }
-            // If the device was not provisioned and activated,
-            // the provisioning QR will still be on screen.
+            else if (s_provisioningScreen)
+            {
+                // Not provisioned: the QR code stays, marked "Uit" so the participant switches the device on first.
+                ShowProvisioningQR(false);
+            }
 
-            // Let the refresh finish and power the panel down before the power is cut.
+            // Let the refresh finish and power the panel down before the power is cut; then off, also on USB (asleep
+            // until the power button).
             Screen::Instance().PrepareForPowerOff();
-            powerpin_reset();
-
-            // Still running: USB keeps it on. Buttons and serial log back.
-            vTaskDelay(Delay::MilliSeconds(500));
-            powerpin_restore_buttons();
-            powerpin_restore_console();
+            M5StackCoreInk::SwitchOff();
         }
 #endif // M5STACK_COREINK
 
@@ -986,10 +993,16 @@ namespace GenericESP32Firmware
         }
 
 #if M5STACK_COREINK
-        void ShowProvisioningQR()
+        void ShowProvisioningQR(bool poweredOn)
         {
             Screen::Instance().DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
-                                           esp_app_get_description()->version);
+                                           esp_app_get_description()->version, poweredOn);
+        }
+
+        void ShowSwitchedOffScreen()
+        {
+            if (s_provisioningScreen)
+                ShowProvisioningQR(false);
         }
 
         void PreActionTask(void *)
@@ -1059,10 +1072,49 @@ namespace GenericESP32Firmware
             }
         }
 
-        /** Dial turned down: confirms, if asked within the last 30 s. */
+        /** Shows the hint for DIAL_HINT_S, then the provisioning QR code again (unless something else took over). */
+        void DialHintTask(void *)
+        {
+            std::vector<std::string> paragraphs{"Scan eerst de QR-code met de app: die koppelt de module.",
+                                                "Daarna opent het wieltje het menu."};
+            if (s_preAction.run != nullptr)
+                paragraphs.push_back("Of houd het wieltje 5 s ingedrukt: " + s_preAction.title + ".");
+            Screen::Instance().DisplayMessage("Nog niet gekoppeld", paragraphs, "");
+            constexpr int POLL_MS = 100;
+            for (int waited = 0; waited < DIAL_HINT_S * 1000; waited += POLL_MS)
+            {
+                if (!s_provisioningScreen || s_preActionRunning || s_preAskShown || s_appConnectedShown)
+                    break;
+                vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+            }
+            if (s_provisioningScreen && !s_preActionRunning && !s_preAskShown && !s_appConnectedShown)
+                ShowProvisioningQR();
+            s_dialHintShown = false;
+            vTaskDelete(nullptr);
+        }
+
+        /**
+         * The dial before pairing: it has no menu yet, and before 5-12-2026 turning or pressing it did nothing, which
+         * looked like a broken module. Now a short hint, then the QR code again.
+         */
+        void DialHint()
+        {
+            if (!s_provisioningScreen || s_preActionRunning || s_preAskShown || s_appConnectedShown || s_dialHintShown)
+                return;
+            s_dialHintShown = true;
+            if (xTaskCreatePinnedToCore(DialHintTask, "DialHint", 4096, nullptr, 2, nullptr, APP_CPU_NUM) != pdPASS)
+                s_dialHintShown = false;
+        }
+
+        /** Dial turned down: confirms, if asked within the last 30 s; otherwise the hint. */
         void PreActionConfirm()
         {
-            if (!s_provisioningScreen || s_preActionRunning || s_preConfirmUntil == 0 ||
+            if (s_preConfirmUntil == 0)
+            {
+                DialHint();
+                return;
+            }
+            if (!s_provisioningScreen || s_preActionRunning ||
                 static_cast<int32_t>(s_preConfirmUntil - xTaskGetTickCount()) < 0)
                 return;
             s_preConfirmUntil = 0;
@@ -1073,9 +1125,7 @@ namespace GenericESP32Firmware
 
         void StartPreProvisioningButtons()
         {
-            if (s_preAction.run == nullptr)
-                return;
-            for (auto pin : {GPIO_NUM_38, GPIO_NUM_39})
+            for (auto pin : {GPIO_NUM_37, GPIO_NUM_38, GPIO_NUM_39})
             {
                 gpio_config_t config = {};
                 config.intr_type = GPIO_INTR_NEGEDGE;
@@ -1083,9 +1133,11 @@ namespace GenericESP32Firmware
                 config.pin_bit_mask = 1ULL << pin; // GPIO 38/39: input-only, external pull-ups on the CoreInk
                 gpio_config(&config);
             }
-            // Long press (5 s) on the dial asks; a short turn down confirms. After provisioning the presence menu
-            // (if any) registers these pins again and takes over.
-            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_38, "Pre-provisioning action", 0, nullptr, PreActionAsk, 5);
+            // Any turn or short press shows the hint. With a pre-provisioning action a long press (5 s) asks and a
+            // turn down confirms. After provisioning the menu registers these pins again and takes over.
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_37, "Pre-provisioning hint", 0, DialHint, nullptr);
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_38, "Pre-provisioning action", 0, DialHint,
+                                                   s_preAction.run != nullptr ? PreActionAsk : nullptr, 5);
             Buttons::ButtonPressHandler::AddButton(GPIO_NUM_39, "Pre-provisioning confirm", 0, PreActionConfirm, nullptr);
         }
 #endif // M5STACK_COREINK
@@ -1327,14 +1379,14 @@ namespace GenericESP32Firmware
             rtc_set_alarm(time(nullptr) + delay_s);
             vTaskDelay(Delay::MilliSeconds(250));
             Screen::Instance().PrepareForPowerOff();
-            powerpin_reset();
-            // Still running: USB power keeps the CoreInk on. Wait instead.
-            vTaskDelay(Delay::MilliSeconds(500));
-            powerpin_restore_buttons();
-            powerpin_restore_console();
-#endif // M5STACK_COREINK
+            // Off like after a round (deep sleep, GPIO1 and GPIO12 held low): until 5-12-2026 it stayed awake and gave
+            // GPIO1 back to the UART after 500 ms, which could latch the power on through the CH9102 on battery. On
+            // battery the RTC alarm switches it on again; on USB the timer wakes it.
+            M5StackCoreInk::PowerOffFor(delay_s);
+#else
             vTaskDelay(Delay::Seconds(delay_s));
             esp_restart();
+#endif // M5STACK_COREINK
         }
 
         /**
@@ -1378,6 +1430,9 @@ namespace GenericESP32Firmware
     void Initialize(const std::string &deviceTypeName)
     {
 #ifdef M5STACK_COREINK
+        // Switched off on purpose with the power still there: back to sleep, before the power hold below.
+        M5StackCoreInk::ContinueSwitchOff();
+
         // The first thing we need to do is enable battery power,
         // otherwise booting by the RTC signal will not succeed.
         powerpin_set();
@@ -1422,15 +1477,21 @@ namespace GenericESP32Firmware
             RoundTrace::ArmWatchdog(START_WATCHDOG_S);
         }
 
-        // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu only, not
-        // for a round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of
-        // pairing a phone). Open the menu now, before Wi-Fi and activation: after them it took seconds (4-12-2026).
-        // "Nu meten" in the menu still measures; the next round comes at its time.
+        // A start by hand of a paired module opens the menu, not a round: on USB turning the wheel up or down, which
+        // wakes it from its sleep between rounds, on battery the power button that switches it on (off between rounds). Before
+        // 4-12-2026 such a start measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
+        // phone; on battery it showed "Opgestart" and measured until 4-12-2026 (evening). Open the menu now, before Wi-Fi and
+        // activation: after them it took seconds. "Nu meten" in the menu still measures; the next round comes at its
+        // time. A restart by the firmware itself (watchdog, crash, "Wifi opnieuw") is no power-on and still measures.
+        const bool provisioned = !GetBearer().empty();
+        const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
         const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
-                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && !GetBearer().empty();
-        if (wheelWake)
+                               (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1) && provisioned;
+        const bool buttonPowerOn = esp_reset_reason() == ESP_RST_POWERON && !rtc_woken_by_alarm() && provisioned;
+        const bool menuStart = wheelWake || buttonPowerOn;
+        if (menuStart)
         {
-            ESP_LOGI(TAG, "Woken by the wheel press: opening the menu.");
+            ESP_LOGI(TAG, "%s: opening the menu.", wheelWake ? "Woken by the wheel" : "Switched on by hand");
             StartDial();
             DeviceMenu::Open();
         }
@@ -1468,7 +1529,7 @@ namespace GenericESP32Firmware
         if (GetBearer().empty())
             HandleActivationFailure(); // does not return
 
-        StartDial(); // done already after a wheel wake
+        StartDial(); // done already after a start by hand (menuStart)
 
 #ifdef M5STACK_COREINK
         // On battery the module is off between rounds and the RTC alarm switches it on for the next one. Such a start
@@ -1483,9 +1544,9 @@ namespace GenericESP32Firmware
                                esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
         const bool scheduledRound = rtc_woken_by_alarm() || timerWake;
         if (!scheduledRound && !wheelWake)
-            RefreshInfoURL();
+            RefreshInfoURL(); // also after a power-on by hand: the info page may have changed while it was off
         Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        if (!s_pairingShown && !scheduledRound && !wheelWake)
+        if (!s_pairingShown && !scheduledRound && !menuStart)
         {
             Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
@@ -1714,9 +1775,13 @@ namespace GenericESP32Firmware
         void DrawStatus(Screen::Status status, time_t measured);
 
         // The last overview, kept through deep sleep (on USB the module sleeps between rounds; RTC memory stays). A
-        // wake by the wheel press does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
-        // the module had just been paired (4-12-2026). Fields joined by SEP; cleared at a power-on (not on battery,
-        // where every start is a power-on and measures).
+        // wake by the wheel does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
+        // the module had just been paired (4-12-2026). Fields joined by SEP. On battery the module is off between
+        // rounds and RTC memory is lost, while switching it on by hand opens the menu without measuring (4-12-2026):
+        // a copy in NVS gives that menu its overview back too. Written when the text changes, so at most once per
+        // measurement: a few hundred bytes every 10 minutes, which the 48 KB NVS partition spreads over its pages.
+        constexpr const char *NVS_SAVED_STATUS_KEY = "last_status";
+        constexpr const char *NVS_SAVED_STATUS_TIME_KEY = "last_status_t";
         constexpr uint32_t SAVED_STATUS_MAGIC = 0x4E465353; // "NFSS"
         constexpr char SAVED_STATUS_SEP = '\x1e';
         RTC_DATA_ATTR uint32_t s_savedStatusMagic;
@@ -1752,15 +1817,32 @@ namespace GenericESP32Firmware
                 s_savedStatusMagic = 0; // too long to keep: closing a menu after a wheel wake shows the fallback text
                 return;
             }
+            const bool changed = s_savedStatusMagic != SAVED_STATUS_MAGIC || text != s_savedStatus;
             std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
             s_savedStatusTime = measured;
             s_savedStatusMagic = SAVED_STATUS_MAGIC;
+            if (changed)
+            {
+                NVS::Set(NVS_NAMESPACE, NVS_SAVED_STATUS_KEY, text);
+                NVS::Set(NVS_NAMESPACE, NVS_SAVED_STATUS_TIME_KEY, static_cast<uint32_t>(measured));
+            }
         }
 
         bool RestoreStatus(Screen::Status &status, time_t &measured)
         {
             if (s_savedStatusMagic != SAVED_STATUS_MAGIC)
-                return false;
+            {
+                // After a power-off (battery): the copy in NVS.
+                std::string text;
+                uint32_t time = 0;
+                if (NVS::Get(NVS_NAMESPACE, NVS_SAVED_STATUS_KEY, text) != ESP_OK ||
+                    NVS::Get(NVS_NAMESPACE, NVS_SAVED_STATUS_TIME_KEY, time) != ESP_OK || text.empty() ||
+                    text.size() >= sizeof(s_savedStatus))
+                    return false;
+                std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
+                s_savedStatusTime = time;
+                s_savedStatusMagic = SAVED_STATUS_MAGIC;
+            }
             s_savedStatus[sizeof(s_savedStatus) - 1] = '\0';
             std::vector<std::string> fields;
             std::string field;
@@ -1826,7 +1908,7 @@ namespace GenericESP32Firmware
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             haveStatus = s_haveStatus;
             if (!haveStatus && RestoreStatus(s_lastStatus, s_lastStatusTime))
-                haveStatus = s_haveStatus = true; // the overview from before the deep sleep (wheel wake on USB)
+                haveStatus = s_haveStatus = true; // the overview from before the sleep or power-off (start by hand)
             if (haveStatus)
             {
                 status = s_lastStatus;
@@ -2011,14 +2093,16 @@ namespace GenericESP32Firmware
         bool synchronised = today.tm_year + 1900 >= 2024;
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
-        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11); not
-        // shown before a smartphone is paired. Missing before 4-12-2026: the scan counted them but only uploaded.
+        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11).
+        // Always there with presence detection: "-" before a smartphone is paired (or before the first scan), so the
+        // tile does not look like "nobody home". Until 4-12-2026 (evening) it was left out without a paired smartphone, which
+        // looked like a missing tile.
         {
             const int persons = PresenceDetection::LastOccupancy();
             const bool hasPersonTile = std::any_of(status.tiles.begin(), status.tiles.end(),
                                                    [](const auto &tile) { return tile.first == "icon:person"; });
-            if (persons >= 0 && !hasPersonTile && status.tiles.size() < 3)
-                status.tiles.emplace_back("icon:person", std::to_string(persons));
+            if (!hasPersonTile && status.tiles.size() < 3)
+                status.tiles.emplace_back("icon:person", persons >= 0 ? std::to_string(persons) : std::string("-"));
         }
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
 

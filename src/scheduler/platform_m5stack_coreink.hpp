@@ -40,4 +40,28 @@ namespace M5StackCoreInk
      * means the power stayed on (USB: M5CoreInkSpecific::SetExternalPower; RTC INT or power button: PowerOffFailures).
      */
     void CheckWakeFromPowerOff();
+
+    /**
+     * Switch off on purpose: the power button held for 10 s, or no pairing within 15 minutes. No RTC alarm: off until
+     * the power button. Call when the screen is drawn and prepared (Screen::PrepareForPowerOff). Cuts the power and
+     * lands in deep sleep at once with GPIO1 and GPIO12 held low, like the power-off after a round: before 4-12-2026 it
+     * kept running, gave GPIO1 back to the UART after 500 ms, and the idle-high TX line latched the power on again
+     * through the CH9102 (or the button was still held): the module came back with "Scan met app · Aan".
+     * A short timer checks whether the power went (ContinueSwitchOff). Does not return.
+     */
+    [[noreturn]] void SwitchOff();
+
+    /**
+     * Off for delay_s, outside a round (activation retry): call with the RTC alarm set and the screen prepared. Cuts
+     * the power and lands in deep sleep with GPIO1 and GPIO12 held low; on external power the timer wakes it (a
+     * restart). Does not return.
+     */
+    [[noreturn]] void PowerOffFor(uint32_t delay_s);
+
+    /**
+     * Call first thing at start, before powerpin_set(): after SwitchOff() with the power still there. Button still
+     * held: sleep a little longer, releasing it cuts the power. External power (USB): stay asleep until the power
+     * button (the start then counts as one by hand). Returns only when the module is to start.
+     */
+    void ContinueSwitchOff();
 } // namespace M5StackCoreInk
