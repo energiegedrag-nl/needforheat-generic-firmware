@@ -259,7 +259,7 @@ namespace M5StackCoreInk
             gpio_deep_sleep_hold_en();
             esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleep_s) * FACTOR_s_TO_uS);
             esp_sleep_enable_ext0_wakeup(GPIO_NUM_37, 0);
-            esp_sleep_enable_ext1_wakeup(1ULL << GPIO_NUM_39, ESP_EXT1_WAKEUP_ANY_LOW); // one pin: low wakes
+            esp_sleep_enable_ext1_wakeup(1ULL << GPIO_NUM_39, ESP_EXT1_WAKEUP_ALL_LOW); // one pin: low wakes (ESP32: no ANY_LOW)
             esp_deep_sleep_start();
         }
     }
