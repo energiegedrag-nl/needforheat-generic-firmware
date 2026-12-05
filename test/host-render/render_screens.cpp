@@ -247,19 +247,19 @@ namespace
 			{"27-batch-waiting", [](ScreenLayout &l)
 			 {
 				 ScreenLayout::Status s;
-				 s.date = "do 3 dec 23:40";
+				 s.date = "icon:measured do 23:40"; // ruler: the time of the measurement
 				 s.battery = 4;
 				 s.bigLabel = "CO₂";
 				 s.bigValue = "612";
 				 s.bigUnit = "ppm";
 				 s.tiles = {{"icon:temperature", "20,5°C"}, {"icon:humidity", "48%"}};
-				 s.footerLeft = "icon:uploaded verstuurd 22:00"; // measurements wait as planned
+				 s.footerLeft = "icon:uploaded 22:00"; // measurements wait as planned
 				 l.DrawStatus(s);
 			 }},
 			{"28-batch-all-sent-test", [](ScreenLayout &l)
 			 {
 				 ScreenLayout::Status s;
-				 s.date = "3 dec 23:40"; // with the badge: no weekday
+				 s.date = "icon:measured do 23:40"; // fits next to the badge
 				 s.badge = "T";
 				 s.battery = 3;
 				 s.bigLabel = "CO₂";
@@ -272,7 +272,7 @@ namespace
 			{"29-batch-late", [](ScreenLayout &l)
 			 {
 				 ScreenLayout::Status s;
-				 s.date = "vr 4 dec 01:30";
+				 s.date = "icon:measured vr 01:30";
 				 s.wifiConnected = false;
 				 s.battery = 2;
 				 s.bigLabel = "CO₂";
@@ -286,22 +286,22 @@ namespace
 			 {
 				 // The upload status has priority over the power source on the right.
 				 ScreenLayout::Status s = P1Base("icon:power", "0,42", "kW", {{"DSMR", "5.0"}, {"lezer", "aan"}, {"icon:charging", "uit"}}, "accu");
-				 s.date = "3 dec 23:40";
+				 s.date = "icon:measured do 23:40";
 				 s.badge = "T";
-				 s.footerLeft = "icon:uploaded verstuurd 22:00";
+				 s.footerLeft = "icon:uploaded 22:00";
 				 l.DrawStatus(s);
 			 }},
 			{"31-batch-sent-yesterday", [](ScreenLayout &l)
 			 {
 				 // Upload intervals up to 24 h: the weekday when the last upload was not today.
 				 ScreenLayout::Status s;
-				 s.date = "wo 9 dec 08:10";
+				 s.date = "icon:measured 9 dec 08:10"; // older than 6 days: the date
 				 s.battery = 3;
 				 s.bigLabel = "CO₂";
 				 s.bigValue = "1240";
 				 s.bigUnit = "ppm";
 				 s.tiles = {{"icon:temperature", "21,5°C"}, {"icon:humidity", "45%"}};
-				 s.footerLeft = "icon:uploaded verstuurd di 23:50";
+				 s.footerLeft = "icon:uploaded di 23:50";
 				 s.footerRight = "accu"; // left out when it does not fit next to the upload status
 				 l.DrawStatus(s);
 			 }},

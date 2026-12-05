@@ -184,6 +184,23 @@ namespace LocalTime
 		return DateNl(local, weekday) + " " + clock;
 	}
 
+	/**
+	 * When the measurement shown was taken, for the header next to the ruler icon (the icon says "measured", so the
+	 * time no longer reads as a clock): within the last 6 days the weekday and time ("do 23:40", today too), older
+	 * the date and time ("3 dec 23:40").
+	 */
+	inline std::string MeasuredShortNl(const struct tm &measured, const struct tm &today, bool todayKnown)
+	{
+		char clock[8];
+		std::snprintf(clock, sizeof(clock), "%02d:%02d", measured.tm_hour, measured.tm_min);
+		long days = todayKnown ? static_cast<long>(DaysFromCivil(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday) -
+												   DaysFromCivil(measured.tm_year + 1900, measured.tm_mon + 1, measured.tm_mday))
+							   : 99;
+		if (days >= 0 && days <= 6)
+			return std::string(WeekdayNl(measured)) + " " + clock;
+		return DateNl(measured, false) + " " + clock;
+	}
+
 	/** When the last upload was, for the footer next to the upload icon: today "14:10", within the last 6 days the
 	 *  weekday and time ("di 14:10": with uploads up to 24 h apart the time still matters), older the date ("11 nov"). */
 	inline std::string SentNl(const struct tm &sent, const struct tm &today, bool todayKnown)
