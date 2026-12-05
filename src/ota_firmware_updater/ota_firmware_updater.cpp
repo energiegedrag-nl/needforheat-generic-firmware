@@ -4,7 +4,7 @@
 #include <map>
 #include <iterator>
 #include <algorithm>
-#include <regex>
+#include <util/text_parse.hpp>
 #include <cstdio>
 #include <utility>
 
@@ -21,6 +21,7 @@
 #include <esp_log.h>
 #include <esp_http_client.h>
 #include <esp_ota_ops.h>
+#include <esp_app_desc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -28,7 +29,7 @@
 #define UPDATE_DOWNLOAD_URL "https://github.com/%s/%s/releases/download/%s/%s"
 
 // Set the user-agent to the repository, so GitHub can reach out if necessary.
-#define USER_AGENT_VALUE "github.com/energiegedrag-nl/needforheat-generic-firmware"
+#define USER_AGENT_VALUE "https://github.com/energiegedrag-nl/needforheat-generic-firmware"
 
 #define TASK_STACK_DEPTH 16384
 
@@ -77,24 +78,21 @@ namespace OTAFirmwareUpdater
 
             ESP_LOGD(TAG, "Response when checking for new releases:\n%s", response.data());
 
-            std::regex regexString("\"tag_name\":\"([^\"]+)\"");
-
             std::string responseString(response.begin(), response.end());
 
-            std::smatch matches;
-            auto matchFound = std::regex_search(responseString, matches, regexString);
-            if (!matchFound)
+            std::string tagName;
+            if (!TextParse::FindJsonString(responseString, "tag_name", tagName))
             {
                 ESP_LOGE(TAG, "No version number found in response.");
                 return std::make_pair(false, "");
             }
 
-            ESP_LOGI(TAG, "Latest release on GitHub: %s", matches.str(1).c_str());
+            ESP_LOGI(TAG, "Latest release on GitHub: %s", tagName.c_str());
 
-            auto currentDescription = esp_ota_get_app_description();
+            auto currentDescription = esp_app_get_description();
 
             SemanticVersion currentVersion(currentDescription->version);
-            SemanticVersion foundVersion(matches.str(1));
+            SemanticVersion foundVersion(tagName);
 
             if (foundVersion > currentVersion)
             {
@@ -117,7 +115,9 @@ namespace OTAFirmwareUpdater
             config.buffer_size_tx = 1024;
             config.is_async = false;
 
-            err = esp_https_ota(&config);
+            esp_https_ota_config_t otaConfig{};
+            otaConfig.http_config = &config;
+            err = esp_https_ota(&otaConfig);
             if (Error::CheckAppendName(err, TAG, "An error occured while performing HTTP OTA-update"))
                 return;
 
@@ -165,7 +165,7 @@ namespace OTAFirmwareUpdater
         }
 
         std::string storedNewFirmware;
-        auto err = NVS::GetOrInit("NFH_storage", "new_fw", storedNewFirmware);
+        auto err = NVS::GetOrInit("nfh_storage", "new_fw", storedNewFirmware);
         if (err == ESP_OK)
         {
             SemanticVersion storedNew(storedNewFirmware);
@@ -175,7 +175,7 @@ namespace OTAFirmwareUpdater
             {
                 // This version was found before.
                 int installCount = 12;
-                NVS::GetOrInit("NFH_storage", "install_count", installCount);
+                NVS::GetOrInit("nfh_storage", "install_count", installCount);
                 if (installCount >= MAX_INSTALL_TRIES)
                 {
                     ESP_LOGE(TAG, "Installation of firmware update %s was already tried %d times. Skipping install.", version.c_str(), installCount);
@@ -186,7 +186,7 @@ namespace OTAFirmwareUpdater
             else
             {
                 // Reset install_count.
-                err = NVS::Set("NFH_storage", "install_count", 0);
+                err = NVS::Set("nfh_storage", "install_count", 0);
                 Error::CheckAppendName(err, TAG, "An error occured when resetting install_count");
             }
         }
@@ -195,10 +195,10 @@ namespace OTAFirmwareUpdater
             ESP_LOGD(TAG, "Key \"new_fw\" was not set in NVS yet.");
         }
 
-        err = NVS::Set("NFH_storage", "new_fw", version);
+        err = NVS::Set("nfh_storage", "new_fw", version);
         Error::CheckAppendName(err, TAG, "An error occured when writing new_fm in NVS");
 
-        err = NVS::Increment<int32_t>("NFH_storage", "install_count");
+        err = NVS::Increment<int32_t>("nfh_storage", "install_count");
         Error::CheckAppendName(err, TAG, "An error occured when incrementing install_count in NVS");
 
         ESP_LOGI(TAG, "Newer firmware version was found: %s", version.c_str());
@@ -227,19 +227,19 @@ namespace OTAFirmwareUpdater
             ESP_LOGD(TAG, "OTA partition is valid. This partition is not pending verification after an OTA firmware update.");
 
             std::string storedNewFirmware;
-            err = NVS::GetOrInit("NFH_storage", "new_fw", storedNewFirmware);
+            err = NVS::GetOrInit("nfh_storage", "new_fw", storedNewFirmware);
             if (Error::CheckAppendName(err, TAG, "An error occured when reading new_fw from NVS"))
                 return;
 
             SemanticVersion storedNew(storedNewFirmware);
-            std::string currentVersionString = esp_ota_get_app_description()->version;
+            std::string currentVersionString = esp_app_get_description()->version;
             SemanticVersion currentVersion(currentVersionString);
 
             if (storedNew > currentVersion) // Installation of newer version was attempted, but failed.
             {
                 ESP_LOGW(TAG, "It looks like a previously attempted update installation failed.");
                 LogFirmwareToBackend("booted_fw", currentVersionString);
-                NVS::Erase("NFH_storage", "new_fw");
+                NVS::Erase("nfh_storage", "new_fw");
             }
 
             return;
@@ -252,7 +252,7 @@ namespace OTAFirmwareUpdater
 
         ESP_LOGD(TAG, "OTA partition is pending verification.");
 
-        auto appDescription = esp_ota_get_app_description();
+        auto appDescription = esp_app_get_description();
         LogFirmwareToBackend("booted_fw", appDescription->version);
 
         // TODO: Other checks can be added here, but if this function is called after any other tasks have started,
@@ -276,5 +276,10 @@ namespace OTAFirmwareUpdater
 
         Measurements::Measurement measurement(propertyName, version.c_str(), time(nullptr));
         secureUploadQueue.AddMeasurement(measurement);
+
+        // Remember what the server was told, so a version change without provisioning or OTA (a USB flash) is reported
+        // at the next start (GenericESP32Firmware::Initialize).
+        if (propertyName == "booted_fw")
+            NVS::Set("nfh_storage", "reported_fw", version);
     }
 } // namespace OTAFirmwareUpdater

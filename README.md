@@ -24,8 +24,18 @@ Different NeedForHeat measurement devices may have various features in common, i
 
 | Sensor | Property or *timestamp*           | Unit | [Printf format](https://en.wikipedia.org/wiki/Printf_format_string) | Default measurement interval \[h:mm:ss\] | Description                            |
 |--------|--------------------|------|--------|-------------------|----------------------------------------|
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `heartbeat__0` |   | %d     | 0:10:00           | Incrementing counter indicating the device is working                       |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `heartbeat` |   | %d     | 0:10:00           | Incrementing counter indicating the device is working                       |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_voltage__V` | V  | %.2f   | 0:10:00           | Measures the battery voltage                      |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_soc__0` | [-]  | %.2f   | 0:10:00           | M5Stack CoreInk: estimated state of charge (0..1) from the resting voltage at boot |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_remaining__h` | h  | %.1f   | 0:10:00           | M5Stack CoreInk, only on battery: estimated hours left (was `battery_runtime__h` up to v3.5.0-rc.4); with a BatteryBASE including what its AAA cells can still put into the LiPo |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `power_off_failures` | [-]  | %d   | 0:10:00           | M5Stack CoreInk, only when non-zero: rounds since the start in which the RTC INT output or the power button kept the device on; with `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` |
+| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `prev_round_stage` | [-]  | %d   | at start          | only when the previous start did not end its round: the last stage it reached (1 boot, 2 Wi-Fi, 3 ready, 4 tasks started, 5 tasks done, 6 Bluetooth done, 7 uploaded, 8 round ended); 100 + task id: that task hung (scheduler timeout); 200 + stage: hung after that stage (round watchdog: 11 min, 2 min for the power-off, so 209 = hung while switching off); 11: the RTC alarm read back wrong before switching off |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) ADS1115  | `bbase_cells__V` | V  | %.3f   | 0:10:00           | If a BatteryBASE is present: voltage of the three AAA cells in series |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) ADS1115  | `bbase_charge__A` | A  | %.4f   | 0:10:00           | If a BatteryBASE is present: current charging the CoreInk's LiPo (0: not charging) |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_starts` | [-]  | %d   | 0:10:00           | If a BatteryBASE is present: charges started by the firmware (kept in NVS) |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_used__mAh` | mAh  | %.1f   | 0:10:00           | If a BatteryBASE is present: charge counted into the LiPo from the cells now in (from the measured charge current; starts again at 0 when other cells are put in) |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_cells_type` | [-]  | %d   | 0:10:00           | If a BatteryBASE is present: kind of cells, from their resting voltage when put in: 1 NiMH, 2 alkaline |
+| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_force_failed` | [-]  | %d   | when it happens   | Only in a round in which the firmware started a charge (FORCE) and no charge current followed: 1 |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32) Bluetooth  | `occupancy__p`         | [-]   | %u   | 0:10:00           | If enabled; number of smartphones responding to Bluetooth name request                        |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32) Bluetooth  | `onboarded__p`         | [-]   | %u   | 0:10:00           | If enabled; number of smartphones that were onboarded and that are regularly sent Bluetooth name requests                        |
 | [ESP32](https://en.wikipedia.org/wiki/ESP32) device clock  | *`timestamp`* | [Unix time](https://en.wikipedia.org/wiki/Unix_time)   | %d   | 0:10:00           | Each measurement is timestamped |
@@ -52,7 +62,7 @@ Ths firmware currently only supports ESP32 devices. In particular, we tested on:
 
 ## Features
 
-The current line is v3.4 (branch `release/v3`, latest release v3.4.0), used by the living room module and the P1 reader.
+The current line is v3.5 (branch `main`; latest release v3.4.0, v3.5.0 release candidates in test), used by the living room module and the P1 reader. Branch `release/v3` has been merged into `main`.
 
 **Ready and field tested:**
 
@@ -61,7 +71,7 @@ The current line is v3.4 (branch `release/v3`, latest release v3.4.0), used by t
 * Choice of test or production server during provisioning (endpoint `nfh-config`, only host names from the built-in list)
 * Time synchronisation using NTP; implausible RTC or NTP times are not used
 * Secure transport over TLS/SSL (ESP32 only), using the [ISRG Root X1 certificate](https://crt.sh/?id=9314791)
-* Heartbeats: regular measurement and upload of timestamped measurement data with property `heartbeat__0`
+* Heartbeats: regular measurement and upload of timestamped measurement data with property `heartbeat`
 * No reboot when Wi-Fi or the server is unreachable: measurements are kept and sent later; Wi-Fi is retried with a growing pause
 * When activation keeps failing, the device forgets the Wi-Fi network and shows its provisioning QR code again
 * Wi-Fi reset via long button press
@@ -82,6 +92,8 @@ The current line is v3.4 (branch `release/v3`, latest release v3.4.0), used by t
 * Over-the-Air (OTA) firmware updates
 
 **To-Do:** see [TODO.md](TODO.md).
+
+**Possible improvements, contributions welcome:** see [TODO.md § Ideas](TODO.md#ideas-contributions-welcome).
 
 ## Status
 Project is: in-progress

@@ -1,7 +1,13 @@
-# ESP-IDF Partition Table
-# Name,   Type, SubType, Offset,   Size,     Flags
-nvs,      data, nvs,     0x19000,  0x4000,
-otadata,  data, ota,     0x1d000,  0x2000,
-phy_init, data, phy,     0x1f000,  0x1000,
-ota_0,    app,  ota_0,   0x20000,  0x1f0000,
-ota_1,    app,  ota_1,   0x210000, 0x1f0000,
+# ESP-IDF Partition Table (ESP-IDF 6; flashed over USB, not reachable by OTA from the IDF 4.2 layout)
+# The partition table sits at 0xF000 (CONFIG_PARTITION_TABLE_OFFSET), leaving 0x1000-0xF000 (56 KB) for the bootloader:
+# room for a Secure Boot v2 + flash encryption bootloader. The apps start right after it at 0x10000; the data
+# partitions follow the apps. nvs_keys is only used with NVS encryption (flash encryption on); it is reserved now so
+# turning that on later needs no new layout.
+# Name,   Type, SubType,  Offset,    Size,      Flags
+ota_0,    app,  ota_0,    0x10000,   0x1e0000,
+ota_1,    app,  ota_1,    0x1f0000,  0x1e0000,
+nvs,      data, nvs,      0x3d0000,  0xc000,
+otadata,  data, ota,      0x3dc000,  0x2000,
+phy_init, data, phy,      0x3de000,  0x1000,
+nvs_keys, data, nvs_keys, 0x3df000,  0x1000,    encrypted
+nfhbuf,   data, 0x40,     0x3e0000,  0x20000,

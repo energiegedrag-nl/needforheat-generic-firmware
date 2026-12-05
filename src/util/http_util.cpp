@@ -40,14 +40,19 @@ namespace HTTPUtil
             case HTTP_EVENT_DISCONNECTED:
                 ESP_LOGD(TAG, "HTTP_EVENT_DISCONNECTED");
                 break;
+            default: // ESP-IDF 5+: also ON_HEADERS_COMPLETE, ON_STATUS_CODE, REDIRECT
+                break;
             }
             return ESP_OK;
         }
 
+        // Transport error (no HTTP status received). Distinct from real HTTP status codes like 400.
+        constexpr int HTTP_TRANSPORT_ERROR = -1;
+
         int Cleanup(esp_http_client_handle_t &client)
         {
             esp_http_client_cleanup(client);
-            return 400;
+            return HTTP_TRANSPORT_ERROR;
         }
     }
 
@@ -72,7 +77,7 @@ namespace HTTPUtil
         // Check if provisioning is done.
         // Use this info to skip retries if provisioning is not done.
         uint32_t postProvisioningDone = 0;
-        NVS::Get("NFH_storage", "ppDone", postProvisioningDone);
+        NVS::Get("nfh_storage", "ppDone", postProvisioningDone);
 
         for (int tries = 1; tries <= HTTPS_CONNECTION_RETRIES; tries++)
         {
@@ -97,8 +102,11 @@ namespace HTTPUtil
         if (err != ESP_OK)
         {
             // We were not able to connect after HTTPS_CONNECTION_RETRIES.
-            // Reboot to avoid worse.
-            esp_restart();
+            // Do not reboot: that threw away all buffered measurements and caused reboot loops
+            // while the server or the internet connection was down. Callers keep their data
+            // and try again at the next scheduled moment.
+            ESP_LOGE(TAG, "Giving up this request; the caller will retry later.");
+            return Cleanup(client);
         }
 
         if (dataSend.size() > 0)

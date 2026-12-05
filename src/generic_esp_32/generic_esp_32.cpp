@@ -6,15 +6,26 @@
 #include <esp_netif.h>
 #include <esp_event.h>
 #include <esp_wifi.h>
-#include <wifi_provisioning/manager.h>
+#include <network_provisioning/manager.h>
 #include <esp_sntp.h>
-#include <esp32/rom/crc.h>
+#include <esp_app_desc.h>
+#include <esp_rom_crc.h>
+#include <esp_sleep.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
 #include <freertos/semphr.h>
 
 #include <cJSON.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+#include <esp_timer.h>
+#include <vector>
 
 #include <util/error.hpp>
 #include <util/nvs.hpp>
@@ -23,48 +34,68 @@
 #include <util/buttons.hpp>
 #include <util/buzzer.hpp>
 #include <util/screen.hpp>
+#include <util/provisioning_code.hpp>
+#include <util/upload_policy.hpp>
+#include <util/local_time.hpp>
+#include <util/round_trace.hpp>
 #include <specific_m5coreink/powerpin.h>
 #include <specific_m5coreink/rtc.h>
+#include <specific_m5coreink/battery_voltage.hpp>
+#include <specific_m5coreink/battery_base.hpp>
 #include <scheduler.hpp>
 #include <generic_tasks.hpp>
 #include <measurements.hpp>
 #include <secure_upload.hpp>
+#include <persistent_store.hpp>
 #include <ota_firmware_updater.hpp>
 
 #ifdef CONFIG_NFH_PROV_TRANSPORT_BLE
-#include <wifi_provisioning/scheme_ble.h>
+#include <network_provisioning/scheme_ble.h>
 #endif // CONFIG_EXAMPLE_PROV_TRANSPORT_BLE
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
 #include <control_panel.hpp>
+#include <presence_detection.hpp> // LastOccupancy: the person tile
 #endif // CONFIG_NFH_PRESENCE_DETECTION
+#if defined(CONFIG_NFH_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
+#include <device_menu.hpp> // the CoreInk dial menu, also without presence detection (P1 firmware)
+#endif
 
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
 #endif // ESP32DEV
 #if M5STACK_COREINK
 #include "platform_m5stack_coreink.hpp"
+#include "../scheduler/platform_m5stack_coreink.hpp"
 #include <specific_m5coreink/power_off_timeout.hpp>
 #endif // M5STACK_COREINK
 
 #define WIFI_CONNECTED_EVENT BIT0
 #define WIFI_DISCONNECTED_EVENT BIT1
 
-// Server selection. CONFIG_NFH_SERVER_HOSTNAME takes precedence, so a build can point to its own server
-// without code changes, e.g. in platformio.ini:
+// Server selection. The app chooses the server during provisioning (custom endpoint "nfh-config"), so one build
+// serves the test and the production server. The device accepts only the built-in server and the alternatives below.
+// The built-in server is the default for an app that sends no choice: production, unless a build for another
+// deployment sets its own (and then its own alternatives), e.g. in platformio.ini:
 //   build_flags = '-D CONFIG_NFH_SERVER_HOSTNAME="api.example.org"'
+//                 '-D CONFIG_NFH_ALT_SERVER_HOSTNAMES="api.tst.example.org"'
+// (Before 4-12-2026 a build had to set CONFIG_TWOMES_TEST_SERVER or CONFIG_TWOMES_PRODUCTION_SERVER; both are gone.)
 #if defined(CONFIG_NFH_SERVER_HOSTNAME)
 constexpr const char *NFH_SERVER_HOSTNAME = CONFIG_NFH_SERVER_HOSTNAME;
-constexpr const char *NFH_SERVER = "https://" CONFIG_NFH_SERVER_HOSTNAME;
-#elif defined(CONFIG_NFH_TEST_SERVER)
-constexpr const char *NFH_SERVER_HOSTNAME = "api.tst.energiegedrag.nl";
-constexpr const char *NFH_SERVER = "https://api.tst.energiegedrag.nl";
-#elif defined(CONFIG_NFH_PRODUCTION_SERVER)
-constexpr const char *NFH_SERVER_HOSTNAME = "api.energiegedrag.nl";
-constexpr const char *NFH_SERVER = "https://api.energiegedrag.nl";
 #else
-#error "No server configured: define CONFIG_NFH_SERVER_HOSTNAME, CONFIG_NFH_TEST_SERVER or CONFIG_NFH_PRODUCTION_SERVER"
+constexpr const char *NFH_SERVER_HOSTNAME = "api.energiegedrag.nl";
 #endif
+
+// Other servers the app may choose during provisioning. Comma-separated host names. Default: the test server next
+// to the default production server; none next to a server of your own.
+#if defined(CONFIG_NFH_ALT_SERVER_HOSTNAMES)
+constexpr const char *NFH_ALT_SERVER_HOSTNAMES = CONFIG_NFH_ALT_SERVER_HOSTNAMES;
+#elif defined(CONFIG_NFH_SERVER_HOSTNAME)
+constexpr const char *NFH_ALT_SERVER_HOSTNAMES = "";
+#else
+constexpr const char *NFH_ALT_SERVER_HOSTNAMES = "api.tst.energiegedrag.nl";
+#endif
+constexpr const char *PROV_CONFIG_ENDPOINT = "nfh-config";
 
 constexpr int WIFI_MAX_CONNECT_TRIES = 10;
 constexpr int WIFI_MAX_WAIT_MS = 30 * 1000; // 30 seconds.
@@ -72,11 +103,18 @@ constexpr int WIFI_MAX_WAIT_MS = 30 * 1000; // 30 seconds.
 constexpr int NTP_MAX_SYNC_TRIES = 10;
 constexpr int NTP_MAX_WAIT_MS = 2 * 1000; // 2 seconds.
 
-constexpr const char *TAG = "NeedForHeat generic ESP32 firmware library";
-constexpr const char *NVS_NAMESPACE = "NFH_storage";
+constexpr const char *TAG = "NFH generic firmware";
+constexpr const char *NVS_NAMESPACE = "nfh_storage";
+#ifdef M5STACK_COREINK
+// Safety alarm at the start (see Initialize): the next multiple of the shortest round interval, when the clock is set.
+constexpr time_t SAFETY_ALARM_INTERVAL_S = 10 * 60;
+constexpr time_t SAFETY_ALARM_PLAUSIBLE_AFTER_S = 1704067200; // 2024-01-01
+// A provisioned start must reach its first round within this time (Wi-Fi, activation); Mark(TasksStarted) re-arms.
+constexpr uint32_t START_WATCHDOG_S = 11 * 60;
+#endif // M5STACK_COREINK
 constexpr const char *DEVICE_SERVICE_NAME_PREFIX = "NFH-";
-constexpr const char *QR_CODE_PAYLOAD_TEMPLATE = "{\n\"ver\":\"v1\",\n\"name\":\"%s\",\n\"pop\":\"%u\",\n\"transport\":\"ble\"\n}";
-constexpr const char *POST_DEVICE_PAYLOAD_TEMPLATE = "{\n\"name\":\"%s\",\n\"device_type\":\"%s\",\n\"activation_token\":\"%u\"\n}";
+constexpr const char *QR_CODE_PAYLOAD_TEMPLATE = "{\n\"ver\":\"v1\",\n\"name\":\"%s\",\n\"pop\":\"%s\",\n\"transport\":\"ble\"\n}";
+constexpr const char *POST_DEVICE_PAYLOAD_TEMPLATE = "{\n\"name\":\"%s\",\n\"device_type\":\"%s\",\n\"activation_token\":\"%s\"\n}";
 constexpr const char *ACTIVATION_POST_REQUEST_TEMPLATE = "{\"name\":\"%s\"}";
 constexpr const char *POST_PROVISIONING_INFO_TEXT = "  Info? Scan!  ";
 constexpr int LONG_BUTTON_PRESS_DURATION = 10 * 2; // Number of half seconds to wait: (10 s * 2 halfseconds)
@@ -93,27 +131,221 @@ namespace GenericESP32Firmware
     namespace
     {
         static std::string s_deviceTypeName;
+        static std::string s_shortName; // for people, e.g. "Woonkamer"; empty: none set
+
+#ifdef M5STACK_COREINK
+        // Pre-provisioning action (SetPreProvisioningAction).
+        struct PreProvisioningAction
+        {
+            std::string title;
+            std::string question;
+            void (*run)() = nullptr;
+        };
+        static PreProvisioningAction s_preAction;
+        static volatile bool s_provisioningScreen = false; // the provisioning QR is shown and the device is not provisioned
+        static volatile bool s_preActionRunning = false;
+        static volatile TickType_t s_preConfirmUntil = 0; // confirmation possible until this tick; 0: not asked
+        static volatile bool s_preAskShown = false;      // the countdown task of the question is running
+        static volatile bool s_dialHintShown = false;    // "Nog niet gekoppeld" is on the screen (dial before pairing)
+        constexpr int DIAL_HINT_S = 15;
+        static std::string s_provisioningQrPayload;
+        constexpr int PRE_ACTION_CONFIRM_S = 30;
+#endif // M5STACK_COREINK
 
         static EventGroupHandle_t s_wifiEventGroup;
         static bool s_wifiInitialized = false;
         static int s_wifiConnectRetries = 0;
+
+        // Wi-Fi after provisioning (21-11). Without this a device that stays on gave up after 10 quick retries when
+        // its network went away and never connected again; on battery every boot searched up to 5 minutes and then
+        // restarted. Now: on mains power (USB) reconnect in the background with exponential backoff (30 s doubling to
+        // 10 min); on battery a short search per boot and, after failures, a search in fewer rounds (1, 2, 4, then
+        // every 6th round, about once an hour). Measurements are kept meanwhile; "Nu meten" tries at once.
+        constexpr int RECONNECT_FIRST_S = 30;
+        constexpr int RECONNECT_MAX_S = 10 * 60;
+        constexpr int MAINS_CONNECT_BUDGET_MS = 60 * 1000;
+        constexpr int BATTERY_CONNECT_BUDGET_MS = 20 * 1000;
+        constexpr uint32_t BATTERY_MAX_SKIP_ROUNDS = 5;
+        static std::atomic<bool> s_wifiStarted{false};      // StartWireless ran: provisioned, normal operation
+        static std::atomic<bool> s_skipWifiThisRound{false}; // on battery: no search this round (backoff)
+        static std::atomic<bool> s_deferUpload{false};       // on battery: no upload this round (TODO #batch)
+        static std::atomic<int> s_reconnectDelay_s{RECONNECT_FIRST_S};
+        static std::atomic<time_t> s_wifiLostAt{0};
+        static std::atomic<time_t> s_nextWifiAttemptAt{0};
+        static esp_timer_handle_t s_reconnectTimer = nullptr;
+        static std::atomic<bool> s_reconnectPending{false}; // a reconnect is scheduled on s_reconnectTimer
+
+        /** On mains power (USB) the device stays on; on battery the CoreInk switches off between rounds. */
+        bool OnMains()
+        {
+#ifdef M5STACK_COREINK
+            BatteryMonitor::Reading battery;
+            return !M5CoreInkSpecific::GetBatteryReading(battery) || battery.usb;
+#else
+            return true;
+#endif
+        }
+
+        void ReconnectNow(void *)
+        {
+            if (!s_wifiStarted || s_skipWifiThisRound)
+                return;
+            s_reconnectPending = false;
+            ESP_LOGI(TAG, "Wi-Fi: trying to connect again.");
+            s_nextWifiAttemptAt = 0;
+            s_wifiConnectRetries = 0;
+            esp_wifi_connect();
+        }
+
+        /** After the quick retries failed: the next attempt after the backoff delay, which then doubles. */
+        void ScheduleReconnect()
+        {
+            if (!s_wifiStarted || s_skipWifiThisRound)
+                return;
+            if (s_reconnectTimer == nullptr)
+            {
+                esp_timer_create_args_t args = {};
+                args.callback = ReconnectNow;
+                args.name = "wifi_reconnect";
+                if (esp_timer_create(&args, &s_reconnectTimer) != ESP_OK)
+                    return;
+            }
+            bool expected = false;
+            if (!s_reconnectPending.compare_exchange_strong(expected, true))
+                return; // already scheduled
+            int delay_s = s_reconnectDelay_s;
+            if (esp_timer_start_once(s_reconnectTimer, static_cast<uint64_t>(delay_s) * 1000000ULL) != ESP_OK)
+            {
+                s_reconnectPending = false;
+                return;
+            }
+            s_nextWifiAttemptAt = time(nullptr) + delay_s;
+            s_reconnectDelay_s = std::min(delay_s * 2, RECONNECT_MAX_S);
+            ESP_LOGI(TAG, "Wi-Fi: next attempt in %d s.", delay_s);
+        }
+
+        /** Connected: the backoff starts again at the beginning. */
+        void WifiConnected()
+        {
+            s_reconnectDelay_s = RECONNECT_FIRST_S;
+            s_wifiLostAt = 0;
+            s_nextWifiAttemptAt = 0;
+            if (s_reconnectTimer != nullptr)
+                esp_timer_stop(s_reconnectTimer);
+            s_reconnectPending = false;
+            uint32_t fails = 0;
+            if (NVS::Get(NVS_NAMESPACE, "wifi_fail", fails) == ESP_OK && fails > 0)
+            {
+                NVS::Set(NVS_NAMESPACE, "wifi_fail", static_cast<uint32_t>(0));
+                NVS::Set(NVS_NAMESPACE, "wifi_skip", static_cast<uint32_t>(0));
+            }
+        }
 
         static bool s_postProvisioningNeeded = false;
 
         static gpio_num_t s_wifiResetLED = LED_WIFI_RESET;
 
 #ifdef M5STACK_COREINK
-        static Screen s_screen;
+        // Not a global reference to Screen::Instance(): that would build the screen (LovyanGFX init, vTaskDelay) during
+        // static initialisation, before the FreeRTOS scheduler runs, and crash at boot on ESP-IDF 6.
 
-        static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S);
+        void ShowSwitchedOffScreen(); // the provisioning QR code marked "Uit", when it is on the screen
+        static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S,
+                                                                    ShowSwitchedOffScreen);
+
+        static std::string s_provisioningSsid;
+        static bool s_appConnectedShown = false; // "1 van 3" shown after the app connected
 #endif // M5STACK_COREINK
 
         // Forward declare.
         std::string GetBearer();
+#ifdef M5STACK_COREINK
+        void ShowProvisioningQR(bool poweredOn = true);
+#endif
+
+
+        /** HTTP status of the last activation attempt (0: none or no connection), for the screen. */
+        static int s_lastActivationStatus = 0;
+
+        /** Local time offset from the server (see SetDisplayOffset), loaded from NVS on first use. */
+        static std::mutex s_displayOffsetMutex;
+        static bool s_displayOffsetLoaded = false;
+        static LocalTime::ServerOffset s_displayOffset;
+
+        /** Call with s_displayOffsetMutex held. */
+        const LocalTime::ServerOffset &DisplayOffsetLocked()
+        {
+            if (!s_displayOffsetLoaded)
+            {
+                std::string text;
+                if (NVS::Get(NVS_NAMESPACE, "tz_offset", text) == ESP_OK)
+                    LocalTime::Parse(text, s_displayOffset);
+                s_displayOffsetLoaded = true;
+            }
+            return s_displayOffset;
+        }
+
+        /** Broken-down local time for the screen. */
+        void LocalTimeForScreen(time_t utc, struct tm &local)
+        {
+            std::lock_guard<std::mutex> lock(s_displayOffsetMutex);
+            LocalTime::Local(utc, DisplayOffsetLocked(), local);
+        }
+
+
+#ifdef M5STACK_COREINK
+        /** "TEST" for a test server, empty for production; the server name otherwise. */
+        std::string ServerBadge()
+        {
+            auto host = GetServerHostname();
+            if (host.find(".tst.") != std::string::npos || host.rfind("tst.", 0) == 0 || host.find("test") != std::string::npos)
+                return "TEST";
+            return "";
+        }
+
+        std::string ServerStepLabel()
+        {
+            auto badge = ServerBadge();
+            return "Server: " + (badge.empty() ? std::string("productie") : badge);
+        }
+
+        /** The "Koppelen" steps were shown during this start-up: they stay until the first measurement replaces them. */
+        bool s_pairingShown = false;
+
+        /**
+         * Provisioning progress on the e-ink screen; stage -1: app connected (Bluetooth), 0: Wi-Fi being tried,
+         * 1: Wi-Fi failed, 2: activating.
+         */
+        void ShowProvisioningProgress(int stage, const std::string &ssid)
+        {
+            s_pairingShown = true;
+            using S = Screen::StepState;
+            // Same four steps, in the same order and with the same words, as the app's "Koppelen" timeline
+            // (Bluetooth, Server, Wifi, Eerste meting); each side words them from its own point of view.
+            std::vector<Screen::Step> steps = {
+                {S::Done, "Bluetooth: OK"},
+                {stage < 0 ? S::Todo : S::Done, ServerStepLabel()},
+                {stage < 0 ? S::Todo : stage == 0 ? S::Active : stage == 1 ? S::Failed : S::Done,
+                 stage < 0 ? std::string("Wifi") : "Wifi: " + ssid},
+                {stage == 2 ? S::Active : S::Todo, "Eerste meting"},
+            };
+            // Short texts: the screen fits about 20 characters per line in a readable size.
+            const char *message = stage < 0    ? "Kies in de app je wifi-netwerk."
+                                : stage == 0 ? "Verbinden met wifi (tot 30 s)..."
+                                : stage == 1 ? "Klopt het wachtwoord? Is het 2,4 GHz? De module begint opnieuw."
+                                             : "Aanmelden en eerste meting versturen...";
+            // The counter follows the rows: the number of the step being worked on.
+            Screen::Instance().DisplaySteps("Koppelen", stage == 2 ? "4 van 4" : stage < 0 ? "2 van 4" : "3 van 4", steps, message,
+                                  stage == 1 ? "" : "Houd de app open");
+        }
+#endif // M5STACK_COREINK
 
 #ifdef M5STACK_COREINK
         void PowerOff()
         {
+            // Switched off on purpose: no alarm, it stays off until the power button.
+            rtc_disable_alarm();
+
             // Buzz the buzzer 1000ms to signal power off.
             Buzzer::Buzz(1000);
 
@@ -121,12 +353,18 @@ namespace GenericESP32Firmware
             if (!bearer.empty())
             {
                 // Device was provisioned and activated.
-                s_screen.DisplayInfoQR();
+                Screen::Instance().DisplayInfoQR();
             }
-            // If the device was not provisioned and activated,
-            // the provisioning QR will still be on screen.
+            else if (s_provisioningScreen)
+            {
+                // Not provisioned: the QR code stays, marked "Uit" so the participant switches the device on first.
+                ShowProvisioningQR(false);
+            }
 
-            powerpin_reset();
+            // Let the refresh finish and power the panel down before the power is cut; then off, also on USB (asleep
+            // until the power button).
+            Screen::Instance().PrepareForPowerOff();
+            M5StackCoreInk::SwitchOff();
         }
 #endif // M5STACK_COREINK
 
@@ -154,8 +392,27 @@ namespace GenericESP32Firmware
                     {
                         ESP_LOGD(TAG, "Disconnected.");
                         xEventGroupSetBits(s_wifiEventGroup, WIFI_DISCONNECTED_EVENT);
+                        if (s_wifiStarted)
+                        {
+                            time_t expected = 0;
+                            s_wifiLostAt.compare_exchange_strong(expected, time(nullptr));
+                            ScheduleReconnect();
+                        }
                     }
                     break;
+#ifdef M5STACK_COREINK
+                case WIFI_EVENT_SCAN_DONE:
+                    // On the provisioning screen a Wi-Fi scan means the app has connected over Bluetooth (it asks the
+                    // device for networks first); ESP-IDF 4.2 has no event for the Bluetooth connection itself.
+                    if (s_provisioningScreen && !s_preActionRunning && !s_appConnectedShown)
+                    {
+                        s_appConnectedShown = true;
+                        // A short beep, as when a phone pairs for presence detection: the app is connected.
+                        Buzzer::Buzz(200);
+                        ShowProvisioningProgress(-1, "");
+                    }
+                    break;
+#endif // M5STACK_COREINK
                 default:
                     break;
                 }
@@ -169,35 +426,47 @@ namespace GenericESP32Firmware
                              IP2STR(&((ip_event_got_ip_t *)eventData)->ip_info.ip));
                     xEventGroupSetBits(s_wifiEventGroup, WIFI_CONNECTED_EVENT);
                     s_wifiConnectRetries = 0;
+                    if (s_wifiStarted)
+                        WifiConnected();
                     break;
                 default:
                     break;
                 }
             }
-            else if (eventBase == WIFI_PROV_EVENT)
+            else if (eventBase == NETWORK_PROV_EVENT)
             {
                 switch (eventID)
                 {
-                case WIFI_PROV_START:
+                case NETWORK_PROV_START:
                     ESP_LOGD(TAG, "Provisioning started");
                     break;
-                case WIFI_PROV_CRED_RECV:
+                case NETWORK_PROV_WIFI_CRED_RECV:
                     ESP_LOGD(TAG, "Received Wi-Fi credentials");
+#ifdef M5STACK_COREINK
+                    s_provisioningSsid = eventData ? std::string(reinterpret_cast<const char *>(static_cast<wifi_sta_config_t *>(eventData)->ssid)) : "";
+                    ShowProvisioningProgress(0, s_provisioningSsid);
+#endif // M5STACK_COREINK
                     break;
-                case WIFI_PROV_CRED_FAIL:
+                case NETWORK_PROV_WIFI_CRED_FAIL:
                     ESP_LOGE(TAG,
                              "Provisioning failed!\n\tReason : %s"
                              "\n\tRestarting in 5 seconds and try again...",
-                             (*(wifi_prov_sta_fail_reason_t *)eventData == WIFI_PROV_STA_AUTH_ERROR) ? "Wi-Fi station authentication failed" : "Wi-Fi access-point not found");
+                             (*(network_prov_wifi_sta_fail_reason_t *)eventData == NETWORK_PROV_WIFI_STA_AUTH_ERROR) ? "Wi-Fi station authentication failed" : "Wi-Fi access-point not found");
+#ifdef M5STACK_COREINK
+                    ShowProvisioningProgress(1, s_provisioningSsid);
+#endif // M5STACK_COREINK
                     vTaskDelay(Delay::Seconds(5));
                     ResetWireless();
                     break;
-                case WIFI_PROV_CRED_SUCCESS:
+                case NETWORK_PROV_WIFI_CRED_SUCCESS:
                     ESP_LOGD(TAG, "Provisioning successful");
+#ifdef M5STACK_COREINK
+                    ShowProvisioningProgress(2, s_provisioningSsid);
+#endif // M5STACK_COREINK
                     break;
-                case WIFI_PROV_END:
+                case NETWORK_PROV_END:
                     // De-initialize manager once provisioning is finished.
-                    wifi_prov_mgr_deinit();
+                    network_prov_mgr_deinit();
                     break;
                 default:
                     break;
@@ -206,39 +475,47 @@ namespace GenericESP32Firmware
         }
 
         /**
-         * Get dat from NVS.
-         * If the dat does not exist, it will create it.
+         * Activation secret, also the proof of possession for provisioning ("dat"), as decimal text.
          *
-         * @returns dat.
+         * Devices that already have a 32-bit "dat" in NVS keep it: the server and any running provisioning
+         * know that value. New devices get a 64-bit secret ("pop64"), which the QR code v2 has room for.
          */
-        uint32_t GetDat()
+        std::string GetDat()
         {
-            uint32_t dat;
-            auto err = NVS::Get(NVS_NAMESPACE, "dat", dat);
+            uint32_t legacy;
+            auto err = NVS::Get(NVS_NAMESPACE, "dat", legacy);
             if (err == ESP_OK)
-            {
-                // dat was found.
-                return dat;
-            }
-
+                return std::to_string(legacy);
             if (err != ESP_ERR_NVS_NOT_FOUND)
-            {
-                // Something went wrong besides the key not existing.
-                // Log it.
                 Error::Check(err, TAG);
-                return dat;
-            }
 
-            // If we get here, the key does not exist.
-            // Create a new dat.
+            std::string pop;
+            err = NVS::Get(NVS_NAMESPACE, "pop64", pop);
+            if (err == ESP_OK && !pop.empty())
+                return pop;
 
-            ESP_LOGD(TAG, "'dat' was not found in NVS. Creating it now.");
-
-            dat = esp_random();
-            err = NVS::Set(NVS_NAMESPACE, "dat", dat);
+            ESP_LOGD(TAG, "No activation secret in NVS yet. Creating a 64-bit one.");
+            uint64_t value = (static_cast<uint64_t>(esp_random()) << 32) | esp_random();
+            if (value == 0)
+                value = 1;
+            pop = std::to_string(value);
+            err = NVS::Set(NVS_NAMESPACE, "pop64", pop);
             Error::Check(err, TAG);
+            return pop;
+        }
 
-            return dat;
+        /** Content of the provisioning QR code: v2 ("NFH:" + Base32) unless the build asks for the old JSON. */
+        std::string GetProvisioningQrPayload()
+        {
+            auto pop = GetDat();
+#ifdef CONFIG_NFH_QR_V1_JSON
+            return Format::String(QR_CODE_PAYLOAD_TEMPLATE, GetDeviceServiceName().c_str(), pop.c_str());
+#else
+            uint16_t deviceTypeHash = ~esp_rom_crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
+            uint8_t mac[6] = {};
+            esp_wifi_get_mac(WIFI_IF_STA, mac);
+            return ProvisioningCode::Make(deviceTypeHash, &mac[3], std::strtoull(pop.c_str(), nullptr, 10));
+#endif
         }
 
         /**
@@ -246,6 +523,74 @@ namespace GenericESP32Firmware
          *
          * @returns bearer.
          */
+        /** Host names this device may upload to: the built-in one first, then the alternatives. */
+        std::vector<std::string> AllowedServerHostnames()
+        {
+            std::vector<std::string> hosts{NFH_SERVER_HOSTNAME};
+            std::string alt = NFH_ALT_SERVER_HOSTNAMES;
+            size_t start = 0;
+            while (start < alt.size())
+            {
+                size_t comma = alt.find(',', start);
+                std::string host = alt.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                if (!host.empty())
+                    hosts.push_back(host);
+                if (comma == std::string::npos)
+                    break;
+                start = comma + 1;
+            }
+            return hosts;
+        }
+
+        bool IsAllowedServer(const std::string &host)
+        {
+            for (const auto &h : AllowedServerHostnames())
+                if (h == host)
+                    return true;
+            return false;
+        }
+
+        /**
+         * Handler of the provisioning endpoint "nfh-config". The app sends {"server":"<host>"} before it sends the
+         * Wi-Fi credentials; the session is already protected by the proof of possession from the QR code.
+         * Only host names compiled into the firmware are accepted, so a device cannot be pointed anywhere else.
+         * Answers {"ok":true,"server":"<host>"} or {"ok":false,"error":"...","allowed":[...]}.
+         */
+        esp_err_t ProvConfigHandler(uint32_t sessionId, const uint8_t *inbuf, ssize_t inlen, uint8_t **outbuf,
+                                    ssize_t *outlen, void *privData)
+        {
+            std::string request(reinterpret_cast<const char *>(inbuf), inbuf ? inlen : 0);
+            auto json = cJSON_Parse(request.c_str());
+            const char *server = json ? cJSON_GetStringValue(cJSON_GetObjectItem(json, "server")) : nullptr;
+            auto reply = cJSON_CreateObject();
+            if (server != nullptr && IsAllowedServer(server))
+            {
+                NVS::Set(NVS_NAMESPACE, "server_host", std::string(server));
+                cJSON_AddBoolToObject(reply, "ok", true);
+                cJSON_AddStringToObject(reply, "server", server);
+                ESP_LOGI(TAG, "Server set during provisioning: %s", server);
+            }
+            else
+            {
+                cJSON_AddBoolToObject(reply, "ok", false);
+                cJSON_AddStringToObject(reply, "error", server ? "server not allowed" : "expected {\"server\":\"<host>\"}");
+                auto allowed = cJSON_AddArrayToObject(reply, "allowed");
+                for (const auto &h : AllowedServerHostnames())
+                    cJSON_AddItemToArray(allowed, cJSON_CreateString(h.c_str()));
+                ESP_LOGW(TAG, "Provisioning asked for a server that is not allowed: %s", server ? server : "(none)");
+            }
+            if (json)
+                cJSON_Delete(json);
+            char *text = cJSON_PrintUnformatted(reply);
+            cJSON_Delete(reply);
+            if (text == nullptr)
+                return ESP_ERR_NO_MEM;
+            *outlen = strlen(text);
+            *outbuf = reinterpret_cast<uint8_t *>(strdup(text)); // freed by protocomm
+            cJSON_free(text);
+            return *outbuf ? ESP_OK : ESP_ERR_NO_MEM;
+        }
+
         std::string GetBearer()
         {
             std::string bearer;
@@ -341,8 +686,8 @@ namespace GenericESP32Firmware
             err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &WifiEventHandler, nullptr);
             if (Error::CheckAppendName(err, TAG, "An error occured when registering IP_EVENT handler"))
                 return err;
-            err = esp_event_handler_register(WIFI_PROV_EVENT, ESP_EVENT_ANY_ID, &WifiEventHandler, nullptr);
-            if (Error::CheckAppendName(err, TAG, "An error occured when registering WIFI_PROV_EVENT handler"))
+            err = esp_event_handler_register(NETWORK_PROV_EVENT, ESP_EVENT_ANY_ID, &WifiEventHandler, nullptr);
+            if (Error::CheckAppendName(err, TAG, "An error occured when registering NETWORK_PROV_EVENT handler"))
                 return err;
 
             // This function does not return an error.
@@ -408,25 +753,22 @@ namespace GenericESP32Firmware
         {
             ESP_LOGD(TAG, "Initializing provisioning.");
 
-            wifi_prov_mgr_config_t wifiProvConfig;
+            network_prov_mgr_config_t wifiProvConfig = {}; // zero: network_provisioning added fields (e.g. Wi-Fi connection attempts: 0 = default)
 #ifdef CONFIG_NFH_PROV_TRANSPORT_BLE
-            wifiProvConfig.scheme = wifi_prov_scheme_ble;
+            wifiProvConfig.scheme = network_prov_scheme_ble;
 #endif // CONFIG_NFH_PROV_TRANSPORT_SOFTAP
 #ifdef CONFIG_NFH_PROV_TRANSPORT_SOFTAP
-            wifiProvConfig.scheme = wifi_prov_scheme_softap;
+            wifiProvConfig.scheme = network_prov_scheme_softap;
 #endif // CONFIG_NFH_PROV_TRANSPORT_SOFTAP
-            wifiProvConfig.scheme_event_handler = WIFI_PROV_EVENT_HANDLER_NONE;
-            wifiProvConfig.app_event_handler = WIFI_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.scheme_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.app_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
 
-            auto err = wifi_prov_mgr_init(wifiProvConfig);
+            auto err = network_prov_mgr_init(wifiProvConfig);
             if (Error::Check(err, TAG))
                 return err;
 
-            auto dat = GetDat();
-
             // Log the QR code.
-            auto deviceServiceName = GetDeviceServiceName();
-            auto qrCodePayload = Format::String(QR_CODE_PAYLOAD_TEMPLATE, deviceServiceName.c_str(), dat);
+            auto qrCodePayload = GetProvisioningQrPayload();
             ESP_LOGI(TAG,
                      "QR Code Payload: \n"
                      "\n\n%s\n\n",
@@ -486,15 +828,15 @@ namespace GenericESP32Firmware
             // Immediately sync time.
             InitializeTimeSync();
 
-            // Log the booted firmware version to the server.
-            auto appDescription = esp_ota_get_app_description();
+            // Log the booted firmware version to the backend.
+            auto appDescription = esp_app_get_description();
             OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", appDescription->version);
 
             ESP_LOGD(TAG, "Sending a heartbeat once.");
             // Add a measurement formatter for the heartbeat property.
-            Measurements::Measurement::AddFormatter("heartbeat__0", "%d");
+            Measurements::Measurement::AddFormatter("heartbeat", "%d");
 
-            Measurements::Measurement measurement("heartbeat__0", 0, time(nullptr));
+            Measurements::Measurement measurement("heartbeat", 0, time(nullptr));
             SecureUpload::Queue::GetInstance().AddMeasurement(measurement);
             GenericTasks::UploadTask(nullptr);
 
@@ -508,6 +850,80 @@ namespace GenericESP32Firmware
             ESP_LOGD(TAG, "Post provisioning tasks ran");
         }
 
+        // Upload schedule on battery (TODO #batch): the attempt state next to the last successful upload, which
+        // SecureUpload keeps. Written once per upload attempt (about 8 a day on battery).
+        constexpr const char *NVS_KEY_UPLOAD_FAILURES = "up_fail";
+        constexpr const char *NVS_KEY_UPLOAD_RETRY = "up_retry";
+
+        bool ClockSynced(time_t now)
+        {
+            struct tm utc = {};
+            gmtime_r(&now, &utc);
+            return utc.tm_year + 1900 >= 2024;
+        }
+
+        /** Local time minus UTC at utc (server offset, else the Dutch rule), for the clock times of the schedule. */
+        int64_t UtcOffsetAt(time_t utc)
+        {
+            std::lock_guard<std::mutex> lock(s_displayOffsetMutex);
+            return LocalTime::Offset_s(utc, DisplayOffsetLocked());
+        }
+
+        UploadPolicy::State LoadUploadState()
+        {
+            UploadPolicy::State state;
+            state.lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+            uint32_t value = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, value) == ESP_OK)
+                state.failures = value;
+            value = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, value) == ESP_OK)
+                state.nextRetry = value;
+            return state;
+        }
+
+        /**
+         * On battery with a buffer on flash the upload follows the schedule; on mains, or without the buffer (the
+         * measurements would be lost at the power-off), every round.
+         */
+        bool UploadFollowsSchedule()
+        {
+#ifdef M5STACK_COREINK
+            return !OnMains() && SecureUpload::PersistentStore::GetInstance().Available();
+#else
+            return false;
+#endif
+        }
+
+        /** Upload measurement_interval__s, upload_interval__s and upload_offset__s when they changed (NVS reported_iv). */
+        void ReportIntervals()
+        {
+            const time_t now = time(nullptr);
+            if (!ClockSynced(now))
+                return; // the measurements would be dropped as implausible: next start
+            const int measurement = static_cast<int>(Scheduler::ShortestInterval());
+#ifdef M5STACK_COREINK
+            const int upload = static_cast<int>(ScheduledUploadInterval_s()); // on battery; on USB every round
+#else
+            const int upload = measurement; // on mains: every round
+#endif
+            const int offset = static_cast<int>(UploadPolicy::UPLOAD_OFFSET_S);
+            const std::string current = std::to_string(measurement) + "/" + std::to_string(upload) + "/" + std::to_string(offset);
+            std::string reported;
+            if (NVS::Get(NVS_NAMESPACE, "reported_iv", reported) == ESP_OK && reported == current)
+                return;
+            ESP_LOGI(TAG, "Reporting intervals %s (last reported: %s).", current.c_str(),
+                     reported.empty() ? "none" : reported.c_str());
+            Measurements::Measurement::AddFormatter("measurement_interval__s", "%d");
+            Measurements::Measurement::AddFormatter("upload_interval__s", "%d");
+            Measurements::Measurement::AddFormatter("upload_offset__s", "%d");
+            auto &queue = SecureUpload::Queue::GetInstance();
+            queue.AddMeasurement(Measurements::Measurement("measurement_interval__s", measurement, now));
+            queue.AddMeasurement(Measurements::Measurement("upload_interval__s", upload, now));
+            queue.AddMeasurement(Measurements::Measurement("upload_offset__s", offset, now));
+            NVS::Set(NVS_NAMESPACE, "reported_iv", current);
+        }
+
         /**
          * Start Wi-Fi.
          *
@@ -515,44 +931,216 @@ namespace GenericESP32Firmware
          */
         esp_err_t StartWireless()
         {
+            s_wifiStarted = true;
+            bool mains = OnMains();
+            // Wi-Fi is the cost of a round on battery: ask the scheduler whether the upload task runs this round.
+            const bool scheduled = !mains && UploadFollowsSchedule();
+            if (!s_wifiInitialized && scheduled &&
+                !Scheduler::RunsThisRound(GenericTasks::UPLOAD_TASK_NAME, time(nullptr)))
+            {
+                // Between upload moments, or waiting to retry: no Wi-Fi this round. "Nu meten" lifts it
+                // (RequestWifiAttempt).
+                s_deferUpload = true;
+                s_skipWifiThisRound = true;
+                return ESP_OK;
+            }
+            // With the schedule the upload's own backoff (1, 2, 4, 8 rounds) replaces the Wi-Fi search backoff below.
+            if (!s_wifiInitialized && !mains && !scheduled)
+            {
+                // On battery after failed searches: skip the search in some rounds (kept across boots in NVS).
+                uint32_t skip = 0;
+                if (NVS::Get(NVS_NAMESPACE, "wifi_skip", skip) == ESP_OK && skip > 0)
+                {
+                    NVS::Set(NVS_NAMESPACE, "wifi_skip", skip - 1);
+                    s_skipWifiThisRound = true;
+                    ESP_LOGI(TAG, "On battery without Wi-Fi earlier: no search this round (%u more).",
+                             static_cast<unsigned>(skip - 1));
+                    return ESP_OK;
+                }
+            }
+
             auto err = esp_wifi_start();
             Error::CheckAppendName(err, TAG, "An error occured when starting Wi-Fi.");
 
             if (s_wifiInitialized)
-                return ESP_OK;
+                return ESP_OK; // just provisioned: already connected
 
-            for (int tries = 1; tries <= WIFI_MAX_CONNECT_TRIES; tries++)
+            int budget = mains ? MAINS_CONNECT_BUDGET_MS : BATTERY_CONNECT_BUDGET_MS;
+            auto bits = xEventGroupWaitBits(s_wifiEventGroup, WIFI_CONNECTED_EVENT, true, true, Delay::MilliSeconds(budget));
+            if (bits & WIFI_CONNECTED_EVENT)
+                return err;
+
+            // No restart any more: the device measures on and keeps the measurements until Wi-Fi is back.
+            ESP_LOGW(TAG, "No Wi-Fi after %d s (%s); measuring on, uploading later.", budget / 1000,
+                     mains ? "mains" : "battery");
+            time_t expected = 0;
+            s_wifiLostAt.compare_exchange_strong(expected, time(nullptr));
+            if (mains)
+                ScheduleReconnect();
+            else if (scheduled)
+                s_skipWifiThisRound = true; // the upload counts this as a failed attempt and backs off
+            else
             {
-                auto bits = xEventGroupWaitBits(s_wifiEventGroup,
-                                                WIFI_CONNECTED_EVENT,
-                                                true,
-                                                true,
-                                                Delay::MilliSeconds(WIFI_MAX_WAIT_MS));
-                // If Wi-Fi is connected, we are done.
-                if (bits & WIFI_CONNECTED_EVENT)
-                    break;
-
-                ESP_LOGD(TAG,
-                         "Failed to connect to Wi-Fi (%d/%d) at %s",
-                         tries,
-                         WIFI_MAX_CONNECT_TRIES,
-                         esp_log_system_timestamp());
-
-                if (tries == WIFI_MAX_CONNECT_TRIES)
-                {
-                    // Restart device after maximum tries.
-
-                    ESP_LOGD(TAG, "Minimum free heap size: %d bytes", esp_get_minimum_free_heap_size());
-
-                    ESP_LOGE(TAG, "Could still not get connection; restarting now.");
-
-                    fflush(stdout);
-                    esp_restart();
-                }
+                uint32_t fails = 0;
+                NVS::Get(NVS_NAMESPACE, "wifi_fail", fails);
+                fails++;
+                uint32_t skip = std::min<uint32_t>((1u << std::min<uint32_t>(fails - 1, 5)) - 1, BATTERY_MAX_SKIP_ROUNDS);
+                NVS::Set(NVS_NAMESPACE, "wifi_fail", fails);
+                NVS::Set(NVS_NAMESPACE, "wifi_skip", skip);
+                s_skipWifiThisRound = true; // no more searching in this round (the upload would try again)
             }
-
             return err;
         }
+
+#if M5STACK_COREINK
+        void ShowProvisioningQR(bool poweredOn)
+        {
+            Screen::Instance().DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
+                                           esp_app_get_description()->version, poweredOn);
+        }
+
+        void ShowSwitchedOffScreen()
+        {
+            if (s_provisioningScreen)
+                ShowProvisioningQR(false);
+        }
+
+        void PreActionTask(void *)
+        {
+            s_powerOffTimeout.Cancel(); // the action may take long (e.g. half an hour outdoors)
+            if (s_preAction.run != nullptr)
+                s_preAction.run();
+            s_preActionRunning = false;
+            if (s_provisioningScreen)
+            {
+                ShowProvisioningQR();
+                s_powerOffTimeout.Start();
+            }
+            vTaskDelete(nullptr);
+        }
+
+        /**
+         * The question with its countdown, in its own task. It used to run inside the long-press callback, i.e. in
+         * the one task that handles all buttons: for those 30 s no other button event was handled, so the confirming
+         * turn down was only seen after the question had already expired, and neither direction did anything (21-11).
+         */
+        void PreAskTask(void *)
+        {
+            // USB is a hint, not a refusal: the reading may date from boot (before the cable was pulled), and a full
+            // battery just off the charger looks like USB. Indoors the action itself fails on implausible values.
+            BatteryMonitor::Reading battery;
+            std::vector<std::string> paragraphs{s_preAction.question, "Draai het wieltje omlaag om te bevestigen."};
+            if (M5CoreInkSpecific::GetBatteryReading(battery) && battery.usb)
+                paragraphs.insert(paragraphs.begin() + 1, "Haal de USB-kabel los, als die er nog in zit.");
+            // Count down in steps of 5 s (each step is a fast e-ink refresh); stop as soon as it is confirmed.
+            constexpr int STEP_S = 5;
+            constexpr int POLL_MS = 100;
+            for (int left = PRE_ACTION_CONFIRM_S; left > 0; left -= STEP_S)
+            {
+                if (s_preConfirmUntil == 0 || s_preActionRunning || !s_provisioningScreen)
+                    break;
+                Screen::Instance().DisplayMessage(s_preAction.title, paragraphs, "nog " + std::to_string(left) + " s");
+                for (int waited = 0; waited < STEP_S * 1000; waited += POLL_MS)
+                {
+                    if (s_preConfirmUntil == 0 || s_preActionRunning || !s_provisioningScreen)
+                        break;
+                    vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+                }
+            }
+            if (s_preConfirmUntil != 0 && s_provisioningScreen && !s_preActionRunning)
+            {
+                s_preConfirmUntil = 0; // not confirmed: back to the provisioning screen
+                ShowProvisioningQR();
+            }
+            s_preAskShown = false;
+            vTaskDelete(nullptr);
+        }
+
+        /** Dial held pressed for 5 s on the provisioning screen: ask for confirmation (returns at once). */
+        void PreActionAsk()
+        {
+            if (!s_provisioningScreen || s_preActionRunning || s_preAction.run == nullptr)
+                return;
+            s_preConfirmUntil = xTaskGetTickCount() + pdMS_TO_TICKS(PRE_ACTION_CONFIRM_S * 1000);
+            if (s_preAskShown)
+                return; // already counting down: the new deadline counts
+            s_preAskShown = true;
+            if (xTaskCreatePinnedToCore(PreAskTask, "PreProvisioningAsk", 4096, nullptr, 2, nullptr, APP_CPU_NUM) != pdPASS)
+            {
+                s_preAskShown = false;
+                s_preConfirmUntil = 0;
+            }
+        }
+
+        /** Shows the hint for DIAL_HINT_S, then the provisioning QR code again (unless something else took over). */
+        void DialHintTask(void *)
+        {
+            std::vector<std::string> paragraphs{"Scan eerst de QR-code met de app: die koppelt de module.",
+                                                "Daarna opent het wieltje het menu."};
+            if (s_preAction.run != nullptr)
+                paragraphs.push_back("Of houd het wieltje 5 s ingedrukt: " + s_preAction.title + ".");
+            Screen::Instance().DisplayMessage("Nog niet gekoppeld", paragraphs, "");
+            constexpr int POLL_MS = 100;
+            for (int waited = 0; waited < DIAL_HINT_S * 1000; waited += POLL_MS)
+            {
+                if (!s_provisioningScreen || s_preActionRunning || s_preAskShown || s_appConnectedShown)
+                    break;
+                vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+            }
+            if (s_provisioningScreen && !s_preActionRunning && !s_preAskShown && !s_appConnectedShown)
+                ShowProvisioningQR();
+            s_dialHintShown = false;
+            vTaskDelete(nullptr);
+        }
+
+        /**
+         * The dial before pairing: it has no menu yet, and before 5-12-2026 turning or pressing it did nothing, which
+         * looked like a broken module. Now a short hint, then the QR code again.
+         */
+        void DialHint()
+        {
+            if (!s_provisioningScreen || s_preActionRunning || s_preAskShown || s_appConnectedShown || s_dialHintShown)
+                return;
+            s_dialHintShown = true;
+            if (xTaskCreatePinnedToCore(DialHintTask, "DialHint", 4096, nullptr, 2, nullptr, APP_CPU_NUM) != pdPASS)
+                s_dialHintShown = false;
+        }
+
+        /** Dial turned down: confirms, if asked within the last 30 s; otherwise the hint. */
+        void PreActionConfirm()
+        {
+            if (s_preConfirmUntil == 0)
+            {
+                DialHint();
+                return;
+            }
+            if (!s_provisioningScreen || s_preActionRunning ||
+                static_cast<int32_t>(s_preConfirmUntil - xTaskGetTickCount()) < 0)
+                return;
+            s_preConfirmUntil = 0;
+            s_preActionRunning = true;
+            if (xTaskCreatePinnedToCore(PreActionTask, "PreProvisioningAction", 6144, nullptr, 2, nullptr, APP_CPU_NUM) != pdPASS)
+                s_preActionRunning = false;
+        }
+
+        void StartPreProvisioningButtons()
+        {
+            for (auto pin : {GPIO_NUM_37, GPIO_NUM_38, GPIO_NUM_39})
+            {
+                gpio_config_t config = {};
+                config.intr_type = GPIO_INTR_NEGEDGE;
+                config.mode = GPIO_MODE_INPUT;
+                config.pin_bit_mask = 1ULL << pin; // GPIO 38/39: input-only, external pull-ups on the CoreInk
+                gpio_config(&config);
+            }
+            // Any turn or short press shows the hint. With a pre-provisioning action a long press (5 s) asks and a
+            // turn down confirms. After provisioning the menu registers these pins again and takes over.
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_37, "Pre-provisioning hint", 0, DialHint, nullptr);
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_38, "Pre-provisioning action", 0, DialHint,
+                                                   s_preAction.run != nullptr ? PreActionAsk : nullptr, 5);
+            Buttons::ButtonPressHandler::AddButton(GPIO_NUM_39, "Pre-provisioning confirm", 0, PreActionConfirm, nullptr);
+        }
+#endif // M5STACK_COREINK
 
         /**
          * Start provisioning based on defined configuration.
@@ -566,14 +1154,14 @@ namespace GenericESP32Firmware
             // Prov manager was initialized in InitializeProvisioning().
 
             bool isProvisioned = false;
-            auto err = wifi_prov_mgr_is_provisioned(&isProvisioned);
+            auto err = network_prov_mgr_is_wifi_provisioned(&isProvisioned);
             if (Error::Check(err, TAG))
                 return err;
 
             if (isProvisioned)
             {
                 // Manager is no longer needed. De-initialize it.
-                wifi_prov_mgr_deinit();
+                network_prov_mgr_deinit();
 
                 ESP_LOGD(TAG, "Device is already provisioned.");
 
@@ -581,14 +1169,16 @@ namespace GenericESP32Firmware
             }
 
 #if M5STACK_COREINK
-            auto qrCodePayload = Format::String(QR_CODE_PAYLOAD_TEMPLATE, GetDeviceServiceName().c_str(), GetDat());
-            s_screen.DisplayQR(qrCodePayload, QR_PADDING);
+            s_provisioningQrPayload = GetProvisioningQrPayload();
+            ShowProvisioningQR();
+            s_provisioningScreen = true;
+            StartPreProvisioningButtons();
 
             s_powerOffTimeout.Start();
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_NFH_PROV_TRANSPORT_BLE
-            /* This step is only useful when scheme is wifi_prov_scheme_ble. This will
+            /* This step is only useful when scheme is network_prov_scheme_ble. This will
              * set a custom 128 bit UUID which will be included in the BLE advertisement
              * and will correspond to the primary GATT service that provides provisioning
              * endpoints as GATT characteristics. Each GATT characteristic will be
@@ -602,20 +1192,31 @@ namespace GenericESP32Firmware
                                      0x3f, 0x6b, 0xf4, 0xbf,
                                      0xea, 0x4a, 0x82, 0x03,
                                      0x04, 0x90, 0x1a, 0x02};
-            err = wifi_prov_scheme_ble_set_service_uuid(serviceUUID);
+            err = network_prov_scheme_ble_set_service_uuid(serviceUUID);
             if (Error::Check(err, TAG))
                 return err;
 #endif // CONFIG_NFH_PROV_TRANSPORT_BLE
 
-            wifi_prov_security_t security = WIFI_PROV_SECURITY_1;
-            auto datStr = std::to_string(GetDat());
+            network_prov_security_t security = NETWORK_PROV_SECURITY_1;
+            auto datStr = GetDat();
             auto serviceName = GetDeviceServiceName();
-            err = wifi_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
+            // Extra endpoint for configuration from the app (which server to use); create before starting.
+            err = network_prov_mgr_endpoint_create(PROV_CONFIG_ENDPOINT);
+            Error::Check(err, TAG);
+
+            err = network_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
             if (Error::Check(err, TAG))
                 return err;
 
+            err = network_prov_mgr_endpoint_register(PROV_CONFIG_ENDPOINT, ProvConfigHandler, nullptr);
+            Error::Check(err, TAG);
+
             // Wait until Wi-Fi connection is made.
             xEventGroupWaitBits(s_wifiEventGroup, WIFI_CONNECTED_EVENT, true, true, portMAX_DELAY);
+#if M5STACK_COREINK
+            s_provisioningScreen = false; // no pre-provisioning action any more
+            s_preConfirmUntil = 0;
+#endif // M5STACK_COREINK
 
             // WiFi was initialized during provisioning.
             s_wifiInitialized = true;
@@ -627,7 +1228,7 @@ namespace GenericESP32Firmware
         }
 
         /**
-         * Activate the device with the server.
+         * Activate the device with the backend server.
          * If a bearer exists, this function returns immediately.
          */
         void ActivateDevice()
@@ -644,7 +1245,7 @@ namespace GenericESP32Firmware
 
             HTTPUtil::buffer_t deviceActivationRequestData = Format::String(ACTIVATION_POST_REQUEST_TEMPLATE, GetDeviceServiceName().c_str());
             HTTPUtil::headers_t headersSend;
-            headersSend["Authorization"] = Format::String("Bearer %s", std::to_string(GetDat()).c_str());
+            headersSend["Authorization"] = Format::String("Bearer %s", GetDat().c_str());
 
             HTTPUtil::buffer_t dataReceive;
             HTTPUtil::headers_t headersReceive;
@@ -654,6 +1255,7 @@ namespace GenericESP32Firmware
                                                  dataReceive,
                                                  headersReceive,
                                                  false);
+            s_lastActivationStatus = statusCode;
             if (statusCode != 200)
             {
                 // Statuscode was not 200 (OK). Something went wrong
@@ -674,39 +1276,163 @@ namespace GenericESP32Firmware
             if (json == nullptr)
             {
                 ESP_LOGE(TAG, "An error occured when parsing JSON.");
+                return;
             }
 
-            auto jsonAuthorizationToken = cJSON_GetObjectItem(json, "authorization_token");
-            if (json == nullptr)
+            auto authorizationToken = cJSON_GetStringValue(cJSON_GetObjectItem(json, "authorization_token"));
+            if (authorizationToken == nullptr)
             {
-                ESP_LOGE(TAG, "An error occured when parsing JSON.");
+                ESP_LOGE(TAG, "No authorization_token in the activation response.");
+                cJSON_Delete(json);
+                return;
             }
-
-            auto authorizationToken = cJSON_GetStringValue(jsonAuthorizationToken);
             SetBearer(authorizationToken);
+            NVS::Erase(NVS_NAMESPACE, "act_fail");
 
-            auto jsonDeviceType = cJSON_GetObjectItem(json, "device_type");
-            if (json == nullptr)
-            {
-                ESP_LOGE(TAG, "An error occured when parsing JSON.");
-            }
-
-            auto jsonInfoURL = cJSON_GetObjectItem(jsonDeviceType, "info_url");
-            if (json == nullptr)
-            {
-                ESP_LOGE(TAG, "An error occured when parsing JSON.");
-            }
-
-            auto infoURL = cJSON_GetStringValue(jsonInfoURL);
-            SetInfoURL(infoURL);
+            // The campaign's information page (server: the campaign's info_url + "/info/"); older servers leave it out.
+            auto infoURL = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(json, "device_type"), "info_url"));
+            if (infoURL != nullptr)
+                SetInfoURL(infoURL);
 
             cJSON_Delete(json);
         }
+
+#ifdef M5STACK_COREINK
+        /**
+         * Fetch the campaign's information page again (POST /device/info) for the "Info" QR code: a device activated
+         * before the server sent it, or whose campaign got another page, gets it this way at start-up. Without an
+         * answer (older server, no connection) the stored address stays. Written only when it changed.
+         */
+        void RefreshInfoURL()
+        {
+            HTTPUtil::buffer_t dataSend = "{}";
+            HTTPUtil::headers_t headersSend;
+            HTTPUtil::buffer_t dataReceive;
+            HTTPUtil::headers_t headersReceive;
+            auto statusCode = PostHTTPSToBackend(ENDPOINT_DEVICE_INFO, dataSend, headersSend, dataReceive, headersReceive, true);
+            if (statusCode != 200)
+            {
+                ESP_LOGI(TAG, "No info URL from the server (status %d); keeping the stored one.", statusCode);
+                return;
+            }
+
+            auto json = cJSON_Parse(dataReceive.c_str());
+            if (json == nullptr)
+                return;
+            auto infoURL = cJSON_GetStringValue(cJSON_GetObjectItem(json, "info_url"));
+            if (infoURL != nullptr && GetInfoURL() != infoURL)
+                SetInfoURL(infoURL);
+            cJSON_Delete(json);
+        }
+#endif // M5STACK_COREINK
+
+        /**
+         * Activation failed (no bearer). Uploads cannot work without one. Either try again later, with a growing
+         * pause (1, 2, 4, ... minutes, at most 30, so a server outage does not drain the battery), or, when the
+         * server refused this device several times in a row, forget the Wi-Fi network and show the provisioning
+         * QR code again, so the participant can simply scan it again. Does not return.
+         */
+        void HandleActivationFailure()
+        {
+            uint32_t failures = 0;
+            NVS::Get(NVS_NAMESPACE, "act_fail", failures);
+            failures++;
+            auto err = NVS::Set(NVS_NAMESPACE, "act_fail", failures);
+            Error::CheckAppendName(err, TAG, "An error occured when setting NVS key act_fail");
+
+            const int status = s_lastActivationStatus;
+            const bool refused = UploadPolicy::IsActivationRefused(status);
+            const std::string footer = "code " + std::to_string(status) + "  " + GetServerHostname();
+
+            if (refused && failures >= UploadPolicy::ACTIVATION_REFUSALS_BEFORE_RESET)
+            {
+                ESP_LOGE(TAG, "The server refused the activation %u times (status %d). Starting provisioning again.",
+                         static_cast<unsigned>(failures), status);
+#ifdef M5STACK_COREINK
+                Screen::Instance().DisplayMessage("Koppelen mislukt",
+                                        {"De server weigert deze module.",
+                                         "Zo meteen verschijnt de QR-code weer: scan die opnieuw met de app.",
+                                         "Lukt het weer niet? Neem contact op met de onderzoeker."},
+                                        footer);
+#endif // M5STACK_COREINK
+                vTaskDelay(Delay::Seconds(30));
+                ResetWireless(); // also clears act_fail; restarts
+            }
+
+            const uint32_t delay_s = UploadPolicy::ActivationRetryDelay_s(failures);
+            ESP_LOGE(TAG, "Device activation failed (status %d, attempt %u); trying again in %u s.", status,
+                     static_cast<unsigned>(failures), static_cast<unsigned>(delay_s));
+#ifdef M5STACK_COREINK
+            const std::string reason = status <= 0 ? "Server niet bereikbaar."
+                                       : refused   ? "Server weigert de module."
+                                                   : "Server antwoordt met een fout. Is de module al toegevoegd in de app?";
+            Screen::Instance().DisplayMessage("Activeren lukt niet",
+                                    {reason,
+                                     "Nieuwe poging over " + std::to_string(delay_s / 60) + " min.",
+                                     "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
+                                    footer);
+#endif // M5STACK_COREINK
+
+            // Radio off while waiting; on battery the CoreInk switches off and its RTC wakes it up.
+            esp_wifi_stop();
+#ifdef M5STACK_COREINK
+            rtc_set_alarm(time(nullptr) + delay_s);
+            vTaskDelay(Delay::MilliSeconds(250));
+            Screen::Instance().PrepareForPowerOff();
+            // Off like after a round (deep sleep, GPIO1 and GPIO12 held low): until 5-12-2026 it stayed awake and gave
+            // GPIO1 back to the UART after 500 ms, which could latch the power on through the CH9102 on battery. On
+            // battery the RTC alarm switches it on again; on USB the timer wakes it.
+            M5StackCoreInk::PowerOffFor(delay_s);
+#else
+            vTaskDelay(Delay::Seconds(delay_s));
+            esp_restart();
+#endif // M5STACK_COREINK
+        }
+
+        /**
+         * The dial: the menu (Status, Batterij, Nu meten, Wifi opnieuw, ...) and, with presence detection, its
+         * "Smartphones" list. Once per start: after a wheel wake early, before Wi-Fi; otherwise after activation.
+         */
+        void StartDial()
+        {
+            static bool started = false;
+            if (started)
+                return;
+            started = true;
+#ifdef M5STACK_COREINK
+            DeviceMenu::Start();
+#endif // M5STACK_COREINK
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+            ControlPanel::initialzeButtons();
+#endif // CONFIG_NFH_PRESENCE_DETECTION
+        }
     } // namespace
+
+    void SetShortName(const std::string &shortName)
+    {
+        s_shortName = shortName;
+    }
+
+#ifdef M5STACK_COREINK
+    void SetPreProvisioningAction(const std::string &title, const std::string &question, void (*run)())
+    {
+        s_preAction.title = title;
+        s_preAction.question = question;
+        s_preAction.run = run;
+    }
+
+    void DisplayMessage(const std::string &title, const std::vector<std::string> &paragraphs, const std::string &footer)
+    {
+        Screen::Instance().DisplayMessage(title, paragraphs, footer);
+    }
+#endif // M5STACK_COREINK
 
     void Initialize(const std::string &deviceTypeName)
     {
 #ifdef M5STACK_COREINK
+        // Switched off on purpose with the power still there: back to sleep, before the power hold below.
+        M5StackCoreInk::ContinueSwitchOff();
+
         // The first thing we need to do is enable battery power,
         // otherwise booting by the RTC signal will not succeed.
         powerpin_set();
@@ -718,15 +1444,57 @@ namespace GenericESP32Firmware
 
         s_deviceTypeName = deviceTypeName;
 
-        ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_ota_get_app_description()->version);
+        ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
 
         NVS::Initialize();
+        RoundTrace::Begin();
 
         InitializeTimezone("UTC");
 
 #ifdef M5STACK_COREINK
         rtc_initialize();
         rtc_syncronize_sys_time();
+
+        // Resting voltage before Wi-Fi is on: the best estimate of the charge (BatteryMonitor).
+        M5CoreInkSpecific::BatteryAtBoot();
+        M5StackCoreInk::CheckWakeFromPowerOff();
+
+        // Safety net on battery. The next round's alarm used to be set only at the end of a round, just before the
+        // power-off; a start that hung or restarted before that (a crash, the scheduler's task timeout, a voltage dip)
+        // then left the module off with no alarm until someone pressed the power button, while the e-ink screen kept
+        // showing the last round (2-12-2026: off from 13:50 to 15:04). Set the next interval's alarm now, and restart a
+        // start that does not finish its round: whatever goes wrong, the module is back at the next round. Only for a
+        // provisioned module: before pairing it switches off on purpose until the power button.
+        if (!GetBearer().empty())
+        {
+            time_t now = time(nullptr);
+            if (now > SAFETY_ALARM_PLAUSIBLE_AFTER_S)
+            {
+                time_t next = (now / SAFETY_ALARM_INTERVAL_S + 1) * SAFETY_ALARM_INTERVAL_S;
+                rtc_set_alarm(next);
+                ESP_LOGI(TAG, "Safety alarm set for the next round, in %lld s.", static_cast<long long>(next - now));
+            }
+            RoundTrace::ArmWatchdog(START_WATCHDOG_S);
+        }
+
+        // A start by hand of a paired module opens the menu, not a round: on USB turning the wheel up or down, which
+        // wakes it from its sleep between rounds, on battery the power button that switches it on (off between rounds). Before
+        // 4-12-2026 such a start measured and uploaded at once, and its Bluetooth scan got in the way of pairing a
+        // phone; on battery it showed "Opgestart" and measured until 4-12-2026 (evening). Open the menu now, before Wi-Fi and
+        // activation: after them it took seconds. "Nu meten" in the menu still measures; the next round comes at its
+        // time. A restart by the firmware itself (watchdog, crash, "Wifi opnieuw") is no power-on and still measures.
+        const bool provisioned = !GetBearer().empty();
+        const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+        const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1) && provisioned;
+        const bool buttonPowerOn = esp_reset_reason() == ESP_RST_POWERON && !rtc_woken_by_alarm() && provisioned;
+        const bool menuStart = wheelWake || buttonPowerOn;
+        if (menuStart)
+        {
+            ESP_LOGI(TAG, "%s: opening the menu.", wheelWake ? "Woken by the wheel" : "Switched on by hand");
+            StartDial();
+            DeviceMenu::Open();
+        }
 #endif // M5STACK_COREINK
 
         auto err = InitializeWireless();
@@ -750,6 +1518,7 @@ namespace GenericESP32Firmware
 
         err = StartWireless();
         Error::CheckAppendName(err, TAG, "An error occured inside GenericFirmware::<unnamed>::StartWireless()");
+        RoundTrace::Mark(RoundTrace::Wireless);
 
 #ifdef ESP32DEV
         // Sync time immediately because there is no RTC.
@@ -757,26 +1526,63 @@ namespace GenericESP32Firmware
 #endif
 
         ActivateDevice();
+        if (GetBearer().empty())
+            HandleActivationFailure(); // does not return
 
-#ifdef CONFIG_NFH_PRESENCE_DETECTION
-        ControlPanel::initialzeButtons();
-#endif // CONFIG_NFH_PRESENCE
+        StartDial(); // done already after a start by hand (menuStart)
 
 #ifdef M5STACK_COREINK
-        // Show information about what this device does on the screen.
-        s_screen.SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        s_screen.DisplayInfoQR();
+        // On battery the module is off between rounds and the RTC alarm switches it on for the next one. Such a start
+        // changes nothing on the screen (the round's measurement redraws the overview) and costs no extra request.
+        // Any other start (power button, reset, flashing, plugging in) fetches the info page and measures at once, so
+        // the overview is back within a minute instead of at the next interval (up to 10 minutes of "wait"). Right
+        // after pairing the "Koppelen" steps stay until the first measurement, which PostProvisioning sends.
+        // On USB the power stays through the power-off and the module sleeps instead; its timer wakes it a few seconds
+        // before the next round. That start is a scheduled round too: the scheduler runs it at its time. Counted as a
+        // start by hand it ran an extra round right before the real one (4-12-2026).
+        const bool timerWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+        const bool scheduledRound = rtc_woken_by_alarm() || timerWake;
+        if (!scheduledRound && !wheelWake)
+            RefreshInfoURL(); // also after a power-on by hand: the info page may have changed while it was off
+        Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
+        if (!s_pairingShown && !scheduledRound && !menuStart)
+        {
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
+                                    {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
+            Scheduler::RequestRunNow(); // the scheduler's first round then runs every task
+        }
 #endif // M5STACK_COREINK
 
         if (PostProvisioningNeeded())
             PostProvisioning();
 
+        // booted_fw after every version change. Provisioning and the OTA check send it in their own cases (and store
+        // it as reported_fw); a USB flash without new provisioning did not, so the server kept the old version while the
+        // screen showed the running one. Devices without the key report once.
+        {
+            std::string reported;
+            std::string running = esp_app_get_description()->version;
+            if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != running)
+            {
+                ESP_LOGI(TAG, "Reporting booted_fw %s (last reported: %s).", running.c_str(),
+                         reported.empty() ? "none" : reported.c_str());
+                OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", running);
+            }
+        }
+
+        // The intervals this firmware works with, next to booted_fw: the server keeps them per device, so they stay known
+        // when the firmware version has long left the mirror (TODO #batch, server-api TODO #interval). Sent when they
+        // differ from the last report: a new version, or (later) new intervals from the server.
+        ReportIntervals();
+
+        RoundTrace::Mark(RoundTrace::Ready);
         ESP_LOGI(TAG, "Finished initialization.");
     }
 
     std::string GetDeviceServiceName()
     {
-        uint16_t deviceTypeHash = ~crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
+        uint16_t deviceTypeHash = ~esp_rom_crc16_be((uint16_t)~0x0000, (const uint8_t *)s_deviceTypeName.c_str(), s_deviceTypeName.length());
 
         uint8_t eth_mac[6];
         auto err = esp_wifi_get_mac(WIFI_IF_STA, eth_mac);
@@ -792,18 +1598,18 @@ namespace GenericESP32Firmware
         auto now = time(nullptr);
         ESP_LOGD(TAG, "Time before synchronization: %s", ctime(&now));
 
-        if (sntp_enabled())
+        if (esp_sntp_enabled())
             return;
 
         ESP_LOGD(TAG, "Initializing SNTP.");
 
-        sntp_setoperatingmode(SNTP_OPMODE_POLL);
-        sntp_setservername(0, "pool.ntp.org");
+        esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+        esp_sntp_setservername(0, "pool.ntp.org");
         sntp_set_time_sync_notification_cb(TimeSyncNotificationCallback);
 #ifdef CONFIG_SNTP_TIME_SYNC_METHOD_SMOOTH
         sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
 #endif
-        sntp_init();
+        esp_sntp_init();
 
         for (int tries = 1; tries <= NTP_MAX_SYNC_TRIES; tries++)
         {
@@ -835,9 +1641,112 @@ namespace GenericESP32Firmware
 
         // Remove key so we do post provisioning steps.
         NVS::Erase(NVS_NAMESPACE, "ppDone");
+        NVS::Erase(NVS_NAMESPACE, "act_fail");
 
         esp_wifi_restore();
         esp_restart();
+    }
+
+    bool EnsureWifi(int maxWaitMs)
+    {
+        wifi_ap_record_t ap{};
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+            return true;
+        if (!s_wifiStarted)
+            return false; // still provisioning: the provisioning manager handles Wi-Fi
+        if (s_skipWifiThisRound)
+            return false; // on battery: not in this round (backoff); "Nu meten" lifts it
+        ESP_LOGI(TAG, "Not connected to Wi-Fi before an upload: trying again.");
+        esp_wifi_start(); // the radio may not have been started this round
+        s_wifiConnectRetries = 0;
+        xEventGroupClearBits(s_wifiEventGroup, WIFI_CONNECTED_EVENT | WIFI_DISCONNECTED_EVENT); // no stale bit
+        esp_wifi_connect();
+        auto bits = xEventGroupWaitBits(s_wifiEventGroup, WIFI_CONNECTED_EVENT | WIFI_DISCONNECTED_EVENT, pdFALSE,
+                                        pdFALSE, Delay::MilliSeconds(maxWaitMs));
+        bool connected = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        ESP_LOGI(TAG, "Wi-Fi %s (bits %u).", connected ? "connected again" : "still not connected",
+                 static_cast<unsigned>(bits));
+        return connected;
+    }
+
+    bool UploadDeferred()
+    {
+        return s_deferUpload;
+    }
+
+    int64_t ScheduledUploadInterval_s()
+    {
+        return UploadPolicy::EffectiveUploadInterval(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S,
+                                                      Scheduler::ShortestInterval());
+    }
+
+    bool UploadDueThisRound(time_t roundTime)
+    {
+        if (!UploadFollowsSchedule())
+            return true; // on mains (or without a buffer on flash): every round
+#ifdef M5STACK_COREINK
+        if (!rtc_woken_by_alarm())
+            return true; // a start by hand (power button, reset, flashing) uploads
+#endif
+        std::string reported;
+        if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
+            return true; // the server has not heard of this version yet (booted_fw, intervals)
+        const time_t now = roundTime > 0 ? roundTime : time(nullptr);
+        const auto state = LoadUploadState();
+        const int64_t interval = ScheduledUploadInterval_s();
+        const bool halfFull = SecureUpload::PersistentStore::GetInstance().Fill() >= 0.5;
+        const bool due = UploadPolicy::IsUploadDue(now, state, ClockSynced(now), UtcOffsetAt(now), interval, halfFull);
+        ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u failed, %u waiting).", due ? "now" : "later",
+                 static_cast<long long>(state.lastUpload > 0 ? now - state.lastUpload : -1),
+                 static_cast<unsigned>(state.failures),
+                 static_cast<unsigned>(SecureUpload::PersistentStore::GetInstance().Pending()));
+        return due;
+    }
+
+    void RecordUploadAttempt(bool success)
+    {
+        const time_t now = time(nullptr);
+        auto before = LoadUploadState();
+        auto after = UploadPolicy::AfterAttempt(before, success, now, UtcOffsetAt(now), ScheduledUploadInterval_s(),
+                                                Scheduler::ShortestInterval());
+        if (after.failures != before.failures)
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, after.failures);
+        if (after.nextRetry != before.nextRetry)
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, static_cast<uint32_t>(after.nextRetry));
+        if (!success)
+            ESP_LOGW(TAG, "Upload failed (%u in a row); next try not before %lld s from now.",
+                     static_cast<unsigned>(after.failures), static_cast<long long>(after.nextRetry - now));
+    }
+
+    bool UploadsFailing()
+    {
+        uint32_t failures = 0;
+        return NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, failures) == ESP_OK && failures > 0;
+    }
+
+    time_t NextUploadMoment()
+    {
+        if (!UploadFollowsSchedule())
+            return 0;
+        const time_t now = time(nullptr);
+        if (!ClockSynced(now))
+            return 0;
+        auto state = LoadUploadState();
+        int64_t next = UploadPolicy::NextSlotAfter(now, UtcOffsetAt(now), ScheduledUploadInterval_s());
+        if (state.failures > 0 && state.nextRetry > now && state.nextRetry < next)
+            next = state.nextRetry;
+        return static_cast<time_t>(next);
+    }
+
+    void RequestWifiAttempt()
+    {
+        s_deferUpload = false;
+        s_skipWifiThisRound = false;
+        s_reconnectDelay_s = RECONNECT_FIRST_S;
+        NVS::Set(NVS_NAMESPACE, "wifi_skip", static_cast<uint32_t>(0));
+        if (s_reconnectTimer != nullptr)
+            esp_timer_stop(s_reconnectTimer);
+        s_reconnectPending = false;
     }
 
     void BlinkLED(gpio_num_t gpioNum, int amount)
@@ -854,6 +1763,453 @@ namespace GenericESP32Firmware
         }
     }
 
+#ifdef M5STACK_COREINK
+    namespace
+    {
+        /** The last overview as the device gave it (before the generic fields are filled in), for RefreshStatus. */
+        std::mutex s_lastStatusMutex;
+        Screen::Status s_lastStatus;
+        time_t s_lastStatusTime = 0; // when the device gave it: the time of the measurement, for the header
+        bool s_haveStatus = false;
+
+        void DrawStatus(Screen::Status status, time_t measured);
+
+        // The last overview, kept through deep sleep (on USB the module sleeps between rounds; RTC memory stays). A
+        // wake by the wheel does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
+        // the module had just been paired (4-12-2026). Fields joined by SEP. On battery the module is off between
+        // rounds and RTC memory is lost, while switching it on by hand opens the menu without measuring (4-12-2026):
+        // a copy in NVS gives that menu its overview back too. Written when the text changes, so at most once per
+        // measurement: a few hundred bytes every 10 minutes, which the 48 KB NVS partition spreads over its pages.
+        constexpr const char *NVS_SAVED_STATUS_KEY = "last_status";
+        constexpr const char *NVS_SAVED_STATUS_TIME_KEY = "last_status_t";
+        constexpr uint32_t SAVED_STATUS_MAGIC = 0x4E465353; // "NFSS"
+        constexpr char SAVED_STATUS_SEP = '\x1e';
+        RTC_DATA_ATTR uint32_t s_savedStatusMagic;
+        RTC_DATA_ATTR int64_t s_savedStatusTime;
+        RTC_DATA_ATTR char s_savedStatus[512];
+
+        void SaveStatus(const Screen::Status &status, time_t measured)
+        {
+            std::string text;
+            auto add = [&text](const std::string &field)
+            {
+                text += field;
+                text += SAVED_STATUS_SEP;
+            };
+            add(status.date);
+            add(status.wifiConnected ? "1" : "0");
+            add(status.badge);
+            add(status.device);
+            add(std::to_string(status.battery));
+            add(status.bigLabel);
+            add(status.bigValue);
+            add(status.bigUnit);
+            add(std::to_string(status.tiles.size()));
+            for (const auto &tile : status.tiles)
+            {
+                add(tile.first);
+                add(tile.second);
+            }
+            add(status.footerLeft);
+            add(status.footerRight);
+            if (text.size() >= sizeof(s_savedStatus))
+            {
+                s_savedStatusMagic = 0; // too long to keep: closing a menu after a wheel wake shows the fallback text
+                return;
+            }
+            const bool changed = s_savedStatusMagic != SAVED_STATUS_MAGIC || text != s_savedStatus;
+            std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
+            s_savedStatusTime = measured;
+            s_savedStatusMagic = SAVED_STATUS_MAGIC;
+            if (changed)
+            {
+                NVS::Set(NVS_NAMESPACE, NVS_SAVED_STATUS_KEY, text);
+                NVS::Set(NVS_NAMESPACE, NVS_SAVED_STATUS_TIME_KEY, static_cast<uint32_t>(measured));
+            }
+        }
+
+        bool RestoreStatus(Screen::Status &status, time_t &measured)
+        {
+            if (s_savedStatusMagic != SAVED_STATUS_MAGIC)
+            {
+                // After a power-off (battery): the copy in NVS.
+                std::string text;
+                uint32_t time = 0;
+                if (NVS::Get(NVS_NAMESPACE, NVS_SAVED_STATUS_KEY, text) != ESP_OK ||
+                    NVS::Get(NVS_NAMESPACE, NVS_SAVED_STATUS_TIME_KEY, time) != ESP_OK || text.empty() ||
+                    text.size() >= sizeof(s_savedStatus))
+                    return false;
+                std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
+                s_savedStatusTime = time;
+                s_savedStatusMagic = SAVED_STATUS_MAGIC;
+            }
+            s_savedStatus[sizeof(s_savedStatus) - 1] = '\0';
+            std::vector<std::string> fields;
+            std::string field;
+            for (const char *c = s_savedStatus; *c; c++)
+            {
+                if (*c == SAVED_STATUS_SEP)
+                {
+                    fields.push_back(field);
+                    field.clear();
+                }
+                else
+                    field += *c;
+            }
+            if (fields.size() < 11)
+                return false;
+            size_t i = 0;
+            status.date = fields[i++];
+            status.wifiConnected = fields[i++] == "1";
+            status.badge = fields[i++];
+            status.device = fields[i++];
+            status.battery = std::atoi(fields[i++].c_str());
+            status.bigLabel = fields[i++];
+            status.bigValue = fields[i++];
+            status.bigUnit = fields[i++];
+            size_t tiles = std::strtoul(fields[i++].c_str(), nullptr, 10);
+            if (fields.size() != 11 + 2 * tiles)
+                return false;
+            status.tiles.clear();
+            for (size_t t = 0; t < tiles; t++, i += 2)
+                status.tiles.emplace_back(fields[i], fields[i + 1]);
+            status.footerLeft = fields[i++];
+            status.footerRight = fields[i++];
+            measured = static_cast<time_t>(s_savedStatusTime);
+            return true;
+        }
+    } // namespace
+
+    void DisplayStatus(Screen::Status status)
+    {
+        const time_t now = time(nullptr);
+        {
+            std::lock_guard<std::mutex> lock(s_lastStatusMutex);
+            s_lastStatus = status;
+            s_lastStatusTime = now;
+            s_haveStatus = true;
+            SaveStatus(status, now);
+        }
+        DrawStatus(status, now);
+    }
+
+    bool OverviewShown()
+    {
+        std::lock_guard<std::mutex> lock(s_lastStatusMutex);
+        return s_haveStatus;
+    }
+
+    void RefreshStatus()
+    {
+        Screen::Status status;
+        time_t measured = 0;
+        bool haveStatus;
+        {
+            std::lock_guard<std::mutex> lock(s_lastStatusMutex);
+            haveStatus = s_haveStatus;
+            if (!haveStatus && RestoreStatus(s_lastStatus, s_lastStatusTime))
+                haveStatus = s_haveStatus = true; // the overview from before the sleep or power-off (start by hand)
+            if (haveStatus)
+            {
+                status = s_lastStatus;
+                measured = s_lastStatusTime;
+            }
+        }
+        if (haveStatus)
+        {
+            DrawStatus(status, measured);
+            return;
+        }
+#ifdef M5STACK_COREINK
+        // No overview yet: still leave the menu, or "terug" seems to do nothing. "Gekoppeld" only right after pairing.
+        if (s_pairingShown)
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
+                                    {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
+        else
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Overzicht") : s_shortName,
+                                    {"Het overzicht verschijnt bij de volgende meting."}, "");
+#endif // M5STACK_COREINK
+    }
+
+    std::vector<std::string> MenuStatusLines()
+    {
+        std::vector<std::string> lines;
+        lines.push_back(GetDeviceServiceName());
+        // Compact like the header: "v1.2.0-rc.16" -> "1.2.0r16".
+        std::string version = esp_app_get_description()->version;
+        if (!version.empty() && version[0] == 'v')
+            version.erase(0, 1);
+        auto rc = version.find("-rc.");
+        if (rc != std::string::npos)
+            version.replace(rc, 4, "r");
+        lines.push_back("Firmware " + version);
+        auto badge = ServerBadge();
+        lines.push_back("Server: " + (badge.empty() ? std::string("productie") : badge));
+        // The stored network, also when the radio is off between rounds; the signal only when connected now.
+        wifi_config_t config{};
+        std::string ssid;
+        if (esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK)
+            ssid = reinterpret_cast<const char *>(config.sta.ssid);
+        wifi_ap_record_t ap{};
+        bool associated = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        lines.push_back("Wifi: " + (ssid.empty() ? std::string("onbekend") : ssid));
+        if (associated)
+            lines.push_back("Signaal: " + std::to_string(ap.rssi) + " dBm");
+        else
+        {
+            auto clock = [](time_t t)
+            {
+                struct tm local;
+                LocalTimeForScreen(t, local);
+                char text[8];
+                std::snprintf(text, sizeof(text), "%02d:%02d", local.tm_hour, local.tm_min);
+                return std::string(text);
+            };
+            if (s_wifiLostAt > 0)
+                lines.push_back("Wifi weg sinds " + clock(s_wifiLostAt));
+            if (s_nextWifiAttemptAt > 0)
+                lines.push_back("Nieuwe poging " + clock(s_nextWifiAttemptAt));
+            else if (s_deferUpload && NextUploadMoment() > 0)
+                lines.push_back("Volgende upload " + clock(NextUploadMoment()));
+            else if (s_deferUpload)
+                lines.push_back("Wifi uit tot upload");
+            else if (s_skipWifiThisRound)
+                lines.push_back("Zoekt minder vaak");
+        }
+        time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+        if (last > 0)
+        {
+            struct tm sent, today;
+            LocalTimeForScreen(last, sent);
+            LocalTimeForScreen(time(nullptr), today);
+            lines.push_back("Verstuurd: " + LocalTime::SentNl(sent, today, today.tm_year + 1900 >= 2024));
+        }
+        else
+            lines.push_back("Verstuurd: nog niet");
+        int code = SecureUpload::Queue::GetInstance().LastStatusCode();
+        if (code != 0)
+            lines.push_back("Laatste code: " + (code < 0 ? std::string("geen verbinding") : std::to_string(code)));
+        lines.push_back("Onverzonden: " + std::to_string(SecureUpload::PersistentStore::GetInstance().Pending()));
+        return lines;
+    }
+
+    std::vector<std::string> MenuBatteryLines()
+    {
+        BatteryMonitor::Reading battery;
+        if (!M5CoreInkSpecific::GetBatteryReading(battery))
+            return {"Nog niet gemeten"};
+        auto comma = [](std::string text)
+        {
+            for (auto &c : text)
+                if (c == '.')
+                    c = ',';
+            return text;
+        };
+        char text[32];
+        std::vector<std::string> lines;
+        std::snprintf(text, sizeof(text), "Spanning: %.2f V", battery.voltage);
+        lines.push_back(comma(text));
+        if (battery.soc >= 0)
+            lines.push_back("Lading: " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");
+        lines.push_back(battery.usb ? "Voeding: ja" : "Voeding: nee");
+        if (!battery.usb && battery.hours >= 0)
+            lines.push_back("Nog: " + BatteryMonitor::HoursText(battery.hours));
+        if (!battery.usb && battery.extraHours >= 0)
+            lines.push_back("waarvan AAA: " + BatteryMonitor::HoursText(battery.extraHours));
+        auto bbase = M5CoreInkSpecific::BatteryBaseDriver::GetStatus();
+        if (bbase.present)
+        {
+            if (bbase.cells_V >= 0)
+            {
+                const char *kind = bbase.chemistry == BatteryBase::Chemistry::Alkaline ? "alkaline "
+                                   : bbase.chemistry == BatteryBase::Chemistry::NiMH ? "NiMH "
+                                                                                      : "";
+                std::snprintf(text, sizeof(text), "AAA: %s%.2f V", kind, bbase.cells_V);
+                lines.push_back(comma(text));
+            }
+            if (bbase.left_mAh >= 0)
+                lines.push_back("AAA gegeven: " + std::to_string(static_cast<int>(bbase.used_mAh + 0.5)) + " mAh");
+            if (bbase.charging)
+                lines.push_back("Laadt: " + std::to_string(static_cast<int>(bbase.charge_A * 1000 + 0.5)) + " mA");
+            else
+                lines.push_back(bbase.action == BatteryBase::Action::Inhibit ? "Laadt: nee (USB)" : "Laadt: nee");
+            lines.push_back("Laadbeurten: " + std::to_string(bbase.starts));
+        }
+        lines.push_back(M5CoreInkSpecific::GetBatteryBeep() ? "Piep bij bijna leeg: aan" : "Piep bij bijna leeg: uit");
+        if (M5StackCoreInk::PowerOffFailures() > 0)
+        {
+            lines.push_back("Uitzetten mislukt: " + std::to_string(M5StackCoreInk::PowerOffFailures()) + "x");
+            auto diagnostics = M5StackCoreInk::LastPowerOffDiagnostics();
+            std::snprintf(text, sizeof(text), "RTC 0x%02X INT %s%s", diagnostics.rtcStatus2,
+                          diagnostics.rtcIntActive ? "aan" : "uit", diagnostics.buttonPressed ? " knop" : "");
+            lines.push_back(text);
+            std::snprintf(text, sizeof(text), "Alarm over: %li s", static_cast<long>(diagnostics.alarmIn_s));
+            lines.push_back(text);
+        }
+        return lines;
+    }
+
+    void ShowInfoQR()
+    {
+        // The campaign's information page as a QR code, for housemates and visitors. Without one, say so: leaving the
+        // screen as it was made "Info" seem to do nothing.
+        auto infoURL = GetInfoURL();
+        if (infoURL.empty())
+        {
+            Screen::Instance().DisplayMessage("Info", {"Geen infopagina ingesteld voor dit onderzoek.", "Vraag de bewoner die meedoet."}, "Druk: terug");
+            return;
+        }
+        Screen::Instance().SetInfoQRDetails(infoURL, QR_PADDING, POST_PROVISIONING_INFO_TEXT);
+        Screen::Instance().DisplayInfoQR();
+    }
+
+    namespace
+    {
+    /** For "late" on the screen: the measurement interval (the shortest task interval). */
+    int64_t MeasurementIntervalForScreen_s()
+    {
+        return static_cast<int64_t>(Scheduler::ShortestInterval());
+    }
+
+    /** The upload interval that applies now: every round on mains, the upload schedule on battery. */
+    int64_t UploadIntervalForScreen_s()
+    {
+        return OnMains() ? MeasurementIntervalForScreen_s() : ScheduledUploadInterval_s();
+    }
+
+    void DrawStatus(Screen::Status status, time_t measured)
+    {
+        // Wi-Fi icon: connected to an access point now, or the last upload succeeded recently. The event bit
+        // WIFI_CONNECTED_EVENT is no good here: the connect loops wait for it with clear-on-exit, so it is 0 right
+        // after connecting and the icon showed "no Wi-Fi" all the time (20-11). Between uploads the radio is off, hence
+        // also the last upload: not late yet (on battery one upload per few hours, TODO #batch) counts as connected.
+        {
+            wifi_ap_record_t ap{};
+            bool associated = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+            time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+            time_t nowForWifi = time(nullptr);
+            bool recentUpload = last > 0 && !UploadPolicy::IsUploadLate(nowForWifi, last, UploadIntervalForScreen_s(),
+                                                                        MeasurementIntervalForScreen_s());
+            status.wifiConnected = associated || recentUpload;
+        }
+        // The header shows the date, not a clock: the screen only refreshes with a measurement, so a time of day there
+        // would suggest a live clock. The only time on the screen is that of the last upload, in the footer (18-11).
+        time_t now = time(nullptr);
+        struct tm today;
+        LocalTimeForScreen(now, today); // the clock runs in UTC; people read local time
+        bool synchronised = today.tm_year + 1900 >= 2024;
+
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11).
+        // Always there with presence detection: "-" before a smartphone is paired (or before the first scan), so the
+        // tile does not look like "nobody home". Until 4-12-2026 (evening) it was left out without a paired smartphone, which
+        // looked like a missing tile.
+        {
+            const int persons = PresenceDetection::LastOccupancy();
+            const bool hasPersonTile = std::any_of(status.tiles.begin(), status.tiles.end(),
+                                                   [](const auto &tile) { return tile.first == "icon:person"; });
+            if (!hasPersonTile && status.tiles.size() < 3)
+                status.tiles.emplace_back("icon:person", persons >= 0 ? std::to_string(persons) : std::string("-"));
+        }
+#endif // CONFIG_NFH_PRESENCE_DETECTION
+
+        // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
+        // battery is nearly or completely empty (e-ink keeps that image when the device stops).
+        BatteryMonitor::Reading battery;
+        bool haveBattery = M5CoreInkSpecific::GetBatteryReading(battery);
+        if (haveBattery)
+        {
+            if (status.battery < 0)
+                status.battery = battery.usb ? 5 : battery.bars;
+            if (battery.level == BatteryMonitor::Level::Critical)
+            {
+                // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep
+                // in a living room at night does more harm than an empty battery.
+                if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
+                    Buzzer::Buzz(150, 3);
+                Screen::Instance().DisplayMessage("Batterij bijna leeg",
+                                        battery.extraHours >= 0
+                                            ? std::vector<std::string>{"Vervang de AAA-batterijen", "of sluit de USB-voeding aan."}
+                                            : std::vector<std::string>{"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
+                                        "lading " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");
+                return;
+            }
+            if (battery.level == BatteryMonitor::Level::Empty)
+            {
+                Screen::Instance().DisplayMessage("Batterij leeg",
+                                        battery.extraHours >= 0
+                                            ? std::vector<std::string>{"Het apparaat stopt met meten.", "Vervang de AAA-batterijen of sluit de USB-voeding aan."}
+                                            : std::vector<std::string>{"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
+                                        "");
+                return;
+            }
+        }
+
+        if (status.badge.empty())
+            status.badge = ServerBadge().substr(0, 1); // "T": next to date and time the whole word does not fit
+        if (status.date.empty() && synchronised)
+        {
+            // Date and time of the measurement shown (not now: a redraw after the menu keeps the measurement's time).
+            struct tm measuredLocal = today;
+            if (measured > 0)
+                LocalTimeForScreen(measured, measuredLocal);
+            // Ruler: "measured" (the header's time is the measurement's, the footer's cloud the upload's).
+            status.date = "icon:measured " + LocalTime::MeasuredShortNl(measuredLocal, today, synchronised);
+        }
+        std::string batteryWarning = haveBattery ? BatteryMonitor::FooterText(battery) : "";
+        if (status.footerLeft.empty() && !batteryWarning.empty())
+        {
+            status.footerLeft = batteryWarning;
+            status.footerRight.clear(); // the warning gets the whole footer
+        }
+        if (status.footerLeft.empty())
+        {
+            auto pending = SecureUpload::PersistentStore::GetInstance().Pending();
+            time_t lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+            bool late = UploadPolicy::IsUploadLate(now, lastUpload, UploadIntervalForScreen_s(),
+                                                   MeasurementIntervalForScreen_s());
+            if (pending > 0 && late)
+            {
+                // Cloud with a stroke: the planned upload did not succeed; measurements wait on the device.
+                status.footerLeft = "icon:not_uploaded " + std::to_string(pending) + " metingen";
+                status.footerRight.clear(); // the warning gets the whole footer
+            }
+            else if (pending > 0)
+            {
+                // Measurements wait as planned (on battery: one upload per few hours): when the last upload was.
+                struct tm local;
+                LocalTimeForScreen(lastUpload, local);
+                status.footerLeft = "icon:uploaded " + LocalTime::SentNl(local, today, synchronised);
+            }
+            else
+                status.footerLeft = "icon:uploaded verstuurd"; // everything is on the server
+        }
+        Screen::Instance().DisplayStatus(status);
+    }
+    } // namespace
+#endif // M5STACK_COREINK
+
+    void SetDisplayOffset(const LocalTime::ServerOffset &offset)
+    {
+        if (!offset.valid)
+            return;
+        std::lock_guard<std::mutex> lock(s_displayOffsetMutex);
+        if (offset == DisplayOffsetLocked())
+            return; // unchanged: no NVS write (an upload every 10 minutes)
+        s_displayOffset = offset;
+        auto err = NVS::Set(NVS_NAMESPACE, "tz_offset", LocalTime::Serialize(offset));
+        Error::CheckAppendName(err, TAG, "An error occured when setting NVS key tz_offset");
+        ESP_LOGI(TAG, "Local time offset from the server: %s", LocalTime::Serialize(offset).c_str());
+    }
+
+    std::string GetServerHostname()
+    {
+        std::string host;
+        if (NVS::Get(NVS_NAMESPACE, "server_host", host) == ESP_OK && !host.empty() && IsAllowedServer(host))
+            return host;
+        return NFH_SERVER_HOSTNAME;
+    }
+
     int PostHTTPSToBackend(const std::string &endpoint,
                            HTTPUtil::buffer_t &dataSend,
                            HTTPUtil::headers_t &headersSend,
@@ -861,7 +2217,7 @@ namespace GenericESP32Firmware
                            HTTPUtil::headers_t &headersReceive,
                            bool useBearer = false)
     {
-        std::string url = NFH_SERVER + endpoint;
+        std::string url = "https://" + GetServerHostname() + endpoint;
 
         esp_http_client_config_t config{};
         config.url = url.c_str();
@@ -875,9 +2231,9 @@ namespace GenericESP32Firmware
         if (useBearer)
             headersSend["Authorization"] = "Bearer " + GetBearer();
 
-        ESP_LOGD(TAG, "Sending data to server with length: %d, data:\n%s", dataSend.size(), dataSend.c_str());
+        ESP_LOGD(TAG, "Sending data to backend with length: %d, data:\n%s", dataSend.size(), dataSend.c_str());
 
-        ESP_LOGD(TAG, "Remaining heap space: %d", esp_get_free_heap_size());
+        ESP_LOGD(TAG, "Remaining heap space: %u", static_cast<unsigned>(esp_get_free_heap_size()));
 
         return HTTPUtil::HTTPRequest(config, headersReceive, dataReceive, headersSend, dataSend);
     }

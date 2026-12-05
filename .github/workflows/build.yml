@@ -2,7 +2,7 @@ name: Build CI
 # Trigger on any change that is not markdown and not in the main branch.
 on:
   push:
-    branches: [ main ]
+    branches: [ main, release/v3 ]
     paths-ignore:
       - '**.md'
   # Build every PR, whatever its base branch (also stacked PRs).
@@ -16,11 +16,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      # Finish every build, also when one fails: both sizes and linker maps are useful.
+      fail-fast: false
       matrix:
         # List all of the PlatformIO platforms to build
         platformio_env:
           - ESP32DEV
           - M5STACK_COREINK
+          # Secure Boot v2 + flash encryption (sdkconfig.secure.example): build check only.
+          - M5STACK_COREINK_SECURE
 
         # List of the examples to build.
         test_dir:
@@ -30,6 +34,7 @@ jobs:
       # Checkout repository.
       - name: Checkout repository
         uses: actions/checkout@v7
+
 
       # Setup Python (needed by PlatformIO)
       - name: Setup Python
@@ -47,3 +52,45 @@ jobs:
           PLATFORMIO_ENV: ${{ matrix.platformio_env }}
           TEST_DIR: ${{ matrix.test_dir }}
         run: pio run -e $PLATFORMIO_ENV -d $TEST_DIR
+
+      # The ELF file (with symbols) shows what takes the flash (the CoreInk app partition is nearly full).
+      - name: Upload the ELF file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-elf-${{ matrix.platformio_env }}
+          path: ${{ matrix.test_dir }}/.pio/build/${{ matrix.platformio_env }}/firmware.elf
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Unit tests that run on the PC (no device needed), e.g. the power-loss tests of the flash log.
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Host tests
+        run: sh test/host/run.sh
+
+  # Draws every e-ink screen on the PC (LovyanGFX, 1-bit) and keeps the images as a build artifact, to check the
+  # layout at 1:1 and x3 before flashing; see test/host-render/README.md.
+  screen-renders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Render the screens
+        run: |
+          sh test/host-render/build.sh build/screens
+          pip install pillow
+          python test/host-render/to_png.py build/screens
+      - name: Upload the screens
+        uses: actions/upload-artifact@v4
+        with:
+          name: eink-screens
+          path: build/screens/*.png

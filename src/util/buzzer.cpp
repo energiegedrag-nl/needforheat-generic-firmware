@@ -32,7 +32,7 @@ namespace Buzzer
         gpio_config_t gpioConfigBuzzer = {};
         gpioConfigBuzzer.intr_type = GPIO_INTR_DISABLE;
         gpioConfigBuzzer.mode = GPIO_MODE_OUTPUT;
-        gpioConfigBuzzer.pin_bit_mask = GPIO_SEL_2;
+        gpioConfigBuzzer.pin_bit_mask = (1ULL << GPIO_NUM_2);
         gpioConfigBuzzer.pull_down_en = GPIO_PULLDOWN_ENABLE;
         auto err = gpio_config(&gpioConfigBuzzer);
         Error::CheckAppendName(err, "Main", "An error occured when configuring GPIO for buzzer.");

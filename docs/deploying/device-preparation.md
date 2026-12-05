@@ -33,9 +33,12 @@ After this command you should perform the full NeedForHeat device preparation fl
 1. Download the [binary release for your device](https://github.com/energiegedrag-nl/needforheat-generic-firmware/releases) and extract it to a directory of your choice.
 2. Connect the device with a USB cable to the PC.
 3. If you used the device before, you shoud first [erase all persistenly stored data](#erase-all-persistenly-stored-data)
+	> The addresses below are for firmware built with ESP-IDF 6 (generic firmware v4 and later). Firmware built with
+	> ESP-IDF 4.2 used another layout: `0x18000 partitions.bin 0x1d000 ota_data_initial.bin 0x20000 firmware.bin`.
+	> Going from one to the other is only possible over USB, after erasing the flash.
 4.	Open a comand prompt in the directory you chose to download and extract the binary releases in and enter the following:
 	```shell
-	py -m esptool --chip esp32 --baud 460800 --before default_reset --after hard_reset write_flash -z --flash_mode dio --flash_freq 40m --flash_size detect 0x1000 bootloader.bin 0x18000 partitions.bin 0x1d000 ota_data_initial.bin 0x20000 firmware.bin  
+	py -m esptool --chip esp32 --baud 460800 --before default_reset --after hard_reset write_flash -z --flash_mode dio --flash_freq 40m --flash_size detect 0x1000 bootloader.bin 0xf000 partitions.bin 0x3dc000 ota_data_initial.bin 0x10000 firmware.bin  
 	```
 
 	This should automatically detect the USB port that the device is connected to. If not, you need to find the correct port:
@@ -45,7 +48,7 @@ After this command you should perform the full NeedForHeat device preparation fl
 	
 	If the COM port was not automatically detected, issue the following command (while replacing `?` with the digit found in the previous step): 
 	```shell
-	py -m esptool --chip esp32 --port "COM?" --baud 460800 --before default_reset --after hard_reset write_flash -z --flash_mode dio --flash_freq 40m --flash_size detect 0x1000 bootloader.bin 0x18000 partitions.bin 0x1d000 ota_data_initial.bin 0x20000 firmware.bin
+	py -m esptool --chip esp32 --port "COM?" --baud 460800 --before default_reset --after hard_reset write_flash -z --flash_mode dio --flash_freq 40m --flash_size detect 0x1000 bootloader.bin 0xf000 partitions.bin 0x3dc000 ota_data_initial.bin 0x10000 firmware.bin
 	```
 
 > Should you encounter issues you may try to replace `py -m esptool` in the above commands with:
