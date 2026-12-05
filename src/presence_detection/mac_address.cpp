@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <vector>
 #include <set>
-#include <regex>
 #include <string>
 
 #include <esp_log.h>
@@ -26,7 +25,7 @@
 
 #define MACAddressLength 18
 
-constexpr const char *NVS_NAMESPACE = "NFH_storage";
+constexpr const char *NVS_NAMESPACE = "nfh_storage";
 constexpr const char *TAG = "MAC Address";
 
 namespace MACAddres

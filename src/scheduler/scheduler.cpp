@@ -1,5 +1,6 @@
 #include "scheduler.hpp"
 
+#include <cstdio>
 #include <vector>
 #include <algorithm>
 
@@ -7,8 +8,12 @@
 
 #include <freertos/task.h>
 #include <freertos/event_groups.h>
+#include <freertos/semphr.h>
+
+#include <atomic>
 
 #include <util/delay.hpp>
+#include <util/round_trace.hpp>
 
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
@@ -22,6 +27,11 @@ constexpr const char *TAG = "Scheduler";
 constexpr size_t MAX_TASK_AMOUNT = 23; // 23 because there are 24 bits, but one is used for a restart request.
 constexpr EventBits_t EVENT_REQUEST_RESTART = 1 << 23;
 
+// Longest time all tasks of one round may take together (an OTA download included). A task that hangs (I2C, Bluetooth,
+// a network call) would otherwise keep the device awake and stop all measurements until someone pulls the plug.
+// Measurements waiting on flash survive the restart.
+constexpr int TASKS_TIMEOUT_S = 10 * 60;
+
 namespace Scheduler
 {
 	namespace
@@ -32,6 +42,8 @@ namespace Scheduler
 		// We use 1 bit for restart request (MSB),
 		// so the maximum amount of tasks that can be added to the scheduler is 23.
 		static EventGroupHandle_t s_tasksEventGroup = xEventGroupCreate();
+		static SemaphoreHandle_t s_runNowSignal = xSemaphoreCreateBinary();
+		static std::atomic<bool> s_runNowRequested{false};
 		static EventBits_t s_startedTaskBits = 0;
 
 		static time_t s_schedulerStartTime = time(nullptr);
@@ -62,13 +74,47 @@ namespace Scheduler
 			// Signal that the task is done.
 			xEventGroupSetBits(s_tasksEventGroup, 1 << task->id);
 
-			// Delete the TaskWrapperInfo pointer.
-			delete task;
-
 			ESP_LOGD(task->name.c_str(), "task finished.");
+
+			// Delete the TaskWrapperInfo pointer (only after its last use).
+			delete task;
 
 			// Delete this FreeRTOS task.
 			vTaskDelete(nullptr);
+		}
+
+		/**
+		 * Wait until all started tasks have finished; restart the device if that takes longer than TASKS_TIMEOUT_S.
+		 *
+		 * @return the event bits (including a restart request).
+		 */
+		EventBits_t WaitForStartedTasks()
+		{
+			auto bits = xEventGroupWaitBits(s_tasksEventGroup, s_startedTaskBits, pdTRUE, pdTRUE, Delay::Seconds(TASKS_TIMEOUT_S));
+			if ((bits & s_startedTaskBits) != s_startedTaskBits)
+			{
+				bool traced = false;
+				for (const auto &task : s_tasks)
+					if ((s_startedTaskBits & (1 << task.id)) && !(bits & (1 << task.id)))
+					{
+						ESP_LOGE(TAG, "Task \"%s\" did not finish within %d s.", task.name.c_str(), TASKS_TIMEOUT_S);
+						if (!traced)
+							RoundTrace::Mark(RoundTrace::TaskTimeoutBase + task.id); // reported at the next start
+						traced = true;
+					}
+				ESP_LOGE(TAG, "Restarting to recover from a task that hangs.");
+				fflush(stdout);
+				esp_restart();
+			}
+			return bits;
+		}
+
+		/** Whether a task runs in the round at roundTime: its run condition, else its interval. */
+		bool TaskDue(const Task &task, time_t roundTime)
+		{
+			if (task.runsThisRound != nullptr)
+				return task.runsThisRound(roundTime);
+			return roundTime % static_cast<time_t>(task.interval_s) == 0;
 		}
 
 		/**
@@ -84,6 +130,8 @@ namespace Scheduler
 
 			for (const auto &task : s_tasks)
 			{
+				if (task.runsThisRound != nullptr)
+					continue; // runs in rounds of the other tasks
 				// Calculate the next time this this task has to run.
 				time_t nextTaskTime_s = (currentTaskTime_s / (time_t)task.interval_s + 1) * (time_t)task.interval_s;
 				nextTaskTimes_s.push_back(nextTaskTime_s);
@@ -119,6 +167,7 @@ namespace Scheduler
 		{
 			// Give other tasks the possibility to run.
 			vTaskDelay(Delay::Seconds(1));
+			RoundTrace::Mark(RoundTrace::RoundEnded);
 
 			// Calculate next measurement time.
 			time_t nextTaskTime_s = CalculateNextTaskTime();
@@ -143,6 +192,14 @@ namespace Scheduler
 			while (true)
 			{
 				ESP_LOGD(TAG, "Starting scheduler.");
+				// "Nu meten" from the device menu: this round runs every task, whatever the interval.
+				// Drop a pending "run now" signal before reading the request this round serves. Left behind, it ended
+				// the next wait at once, so a start by hand (flash, reset, power button) tried to switch off twice within
+				// a second; on the CoreInk the second attempt could see the power button low and keep the module on
+				// until the next round (2-12-2026, rc.5 at 17:27). In this order a request that arrives in between
+				// keeps its signal and gets its own round.
+				xSemaphoreTake(s_runNowSignal, 0);
+				const bool runAllNow = runImmediately || s_runNowRequested.exchange(false);
 
 				// Reset started task bits and count.
 				s_startedTaskBits = 0;
@@ -155,7 +212,7 @@ namespace Scheduler
 				{
 					// Check if the bootMinute is exactly a multiple of the interval
 					// or tasks need to run immediately.
-					if (GetCurrentTaskTime() % static_cast<time_t>(task.interval_s) == 0 || runImmediately)
+					if (runAllNow || TaskDue(task, GetCurrentTaskTime()))
 					{
 						ESP_LOGD(TAG, "Starting task \"%s\".", task.name.c_str());
 
@@ -186,10 +243,11 @@ namespace Scheduler
 					WaitUntilNextTaskTime();
 					continue;
 				}
+				RoundTrace::Mark(RoundTrace::TasksStarted);
 
 				// Wait for all the bits to be set,
 				// which means all tasks are done.
-				auto bits = xEventGroupWaitBits(s_tasksEventGroup, s_startedTaskBits, pdTRUE, pdTRUE, portMAX_DELAY);
+				auto bits = WaitForStartedTasks();
 
 				ESP_LOGD(TAG, "All tasks have finished running.");
 
@@ -228,7 +286,7 @@ namespace Scheduler
 			return;
 		}
 
-		Task task = {function, name, stackDepth, params, priority, interval_s, id};
+		Task task = {function, name, stackDepth, params, priority, interval_s, id, nullptr};
 
 		s_tasks.push_back(std::move(task));
 
@@ -244,6 +302,30 @@ namespace Scheduler
 		}
 
 		return nullptr;
+	}
+
+	void SetRunCondition(const std::string &name, bool (*runsThisRound)(time_t roundTime))
+	{
+		auto task = GetTask(name);
+		if (task != nullptr)
+			task->runsThisRound = runsThisRound;
+	}
+
+	bool RunsThisRound(const std::string &name, time_t roundTime)
+	{
+		for (const auto &task : s_tasks)
+			if (task.name == name)
+				return TaskDue(task, roundTime);
+		return false;
+	}
+
+	time_t ShortestInterval()
+	{
+		time_t shortest = 0;
+		for (const auto &task : s_tasks)
+			if (task.runsThisRound == nullptr && (shortest == 0 || static_cast<time_t>(task.interval_s) < shortest))
+				shortest = static_cast<time_t>(task.interval_s);
+		return shortest > 0 ? shortest : static_cast<time_t>(Interval::MINUTES_10);
 	}
 
 	void ClearTasks()
@@ -303,7 +385,7 @@ namespace Scheduler
 
 		// Wait for all the bits to be set,
 		// which means all tasks are done.
-		xEventGroupWaitBits(s_tasksEventGroup, s_startedTaskBits, pdTRUE, pdTRUE, portMAX_DELAY);
+		WaitForStartedTasks();
 
 		ESP_LOGD(TAG, "All tasks have finished running.");
 	}
@@ -372,5 +454,16 @@ namespace Scheduler
 	void RequestRestart()
 	{
 		xEventGroupSetBits(s_tasksEventGroup, EVENT_REQUEST_RESTART);
+	}
+
+	void RequestRunNow()
+	{
+		s_runNowRequested = true;
+		xSemaphoreGive(s_runNowSignal);
+	}
+
+	bool DelayOrRunNow(TickType_t ticks)
+	{
+		return xSemaphoreTake(s_runNowSignal, ticks) == pdTRUE;
 	}
 } // namespace Scheduler

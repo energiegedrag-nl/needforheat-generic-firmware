@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <vector>
 #include <set>
-#include <regex>
+#include <util/text_parse.hpp>
 #include <string>
 
 #include <esp_log.h>
@@ -29,9 +29,12 @@
 #include <util/nvs.hpp>
 #include <util/strings.hpp>
 #include <util/buzzer.hpp>
+#ifdef M5STACK_COREINK
+#include <generic_esp_32.hpp> // RefreshStatus: the person tile after the scan
+#endif // M5STACK_COREINK
 
 constexpr const char *TAG = "Presence detection";
-constexpr const char *NVS_NAMESPACE = "NFH_storage";
+constexpr const char *NVS_NAMESPACE = "nfh_storage";
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
 constexpr int RESPONSE_MAX_WAIT_MS = 20 * 1000; // 20 seconds.
@@ -81,24 +84,19 @@ namespace PresenceDetection
 			 */
 			MACAddress(const std::string &mac)
 			{
-				std::regex regexString("^([0-9a-fA-F]{2})[:-]([0-9a-fA-F]{2})[:-]([0-9a-fA-F]{2})[:-]([0-9a-fA-F]{2})[:-]([0-9a-fA-F]{2})[:-]([0-9a-fA-F]{2})$");
-
-				std::smatch matches;
-				auto matchFound = std::regex_search(mac, matches, regexString);
-				if (!matchFound)
+				uint8_t octets[6];
+				if (!TextParse::ParseMacAddress(mac, octets))
 				{
 					ESP_LOGE(TAG, "Provided string in MACAddress constructor is not valid.");
 					return;
 				}
 
-				// Convert the matches from strings that hold HEX values into uint8_t
-				// and assign them to this class' members.
-				m_octet1 = std::strtoul(matches.str(1).c_str(), nullptr, 16);
-				m_octet2 = std::strtoul(matches.str(2).c_str(), nullptr, 16);
-				m_octet3 = std::strtoul(matches.str(3).c_str(), nullptr, 16);
-				m_octet4 = std::strtoul(matches.str(4).c_str(), nullptr, 16);
-				m_octet5 = std::strtoul(matches.str(5).c_str(), nullptr, 16);
-				m_octet6 = std::strtoul(matches.str(6).c_str(), nullptr, 16);
+				m_octet1 = octets[0];
+				m_octet2 = octets[1];
+				m_octet3 = octets[2];
+				m_octet4 = octets[3];
+				m_octet5 = octets[4];
+				m_octet6 = octets[5];
 			}
 
 			/**
@@ -141,6 +139,11 @@ namespace PresenceDetection
 		static bool s_initialized = false;
 
 		static int s_responseCount = 0;
+
+		// LastOccupancy(): the count for the person tile, -1: none.
+		constexpr const char *NVS_LAST_OCCUPANCY_KEY = "occ_shown";
+		static int s_lastOccupancy = -1;
+		static bool s_lastOccupancyRead = false;
 
 		static EventGroupHandle_t s_events = xEventGroupCreate();
 
@@ -278,29 +281,46 @@ namespace PresenceDetection
 
 			ESP_LOGD(TAG, "Bluedroid status: %d", esp_bluedroid_get_status());
 
-			esp_bt_controller_config_t bluetoothConfig = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+			// Each step only when needed: right after BLE provisioning the stack may still be (partly) up.
+			auto failed = [](esp_err_t e) {
+				xEventGroupSetBits(s_events, EVENT_BT_DISABLED); // nobody may wait for a stack that never came up
+				xEventGroupClearBits(s_events, EVENT_BT_ENABLED);
+				return e;
+			};
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE)
+			{
+				esp_bt_controller_config_t bluetoothConfig = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+				err = esp_bt_controller_init(&bluetoothConfig);
+				if (Error::CheckAppendName(err, TAG, "An error occured when initializing BT controller"))
+					return failed(err);
+			}
 
-			err = esp_bt_controller_init(&bluetoothConfig);
-			if (Error::CheckAppendName(err, TAG, "An error occured when initializing BT controller"))
-				return err;
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED)
+			{
+				err = esp_bt_controller_enable(ESP_BT_MODE_BTDM);
+				if (Error::CheckAppendName(err, TAG, "An error occured when enabling BT controller"))
+					return failed(err);
+			}
 
-			err = esp_bt_controller_enable(ESP_BT_MODE_BTDM);
-			if (Error::CheckAppendName(err, TAG, "An error occured when enabling BT controller"))
-				return err;
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED)
+			{
+				err = esp_bluedroid_init();
+				if (Error::CheckAppendName(err, TAG, "An error occured when initializing bluedroid"))
+					return failed(err);
+			}
 
-			err = esp_bluedroid_init();
-			if (Error::CheckAppendName(err, TAG, "An error occured when initializing bluedroid"))
-				return err;
-
-			err = esp_bluedroid_enable();
-			if (Error::CheckAppendName(err, TAG, "An error occured when enabling bluedroid"))
-				return err;
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED)
+			{
+				err = esp_bluedroid_enable();
+				if (Error::CheckAppendName(err, TAG, "An error occured when enabling bluedroid"))
+					return failed(err);
+			}
 
 			err = esp_ble_gatt_set_local_mtu(500);
 			if (Error::CheckAppendName(err, TAG, "An error occured when setting local MTU"))
 				return err;
 
-			err = esp_bt_dev_set_device_name(getDevName().c_str());
+			err = esp_bt_gap_set_device_name(getDevName().c_str()); // classic BT name (esp_bt_dev_set_device_name left ESP-IDF 6)
 			if (Error::CheckAppendName(err, TAG, "An error occured when setting device name"))
 				return err;
 
@@ -360,24 +380,32 @@ namespace PresenceDetection
 		{
 			ESP_LOGD(TAG, "Disabling Bluetooth");
 
-			err = esp_bluedroid_disable();
-			if (Error::CheckAppendName(err, TAG, "An error occured when disabling bluedroid"))
-				return err;
-
-			err = esp_bluedroid_deinit();
-			if (Error::CheckAppendName(err, TAG, "An error occured when deinitializing bluedroid"))
-				return err;
-
-			err = esp_bt_controller_disable();
-			if (Error::CheckAppendName(err, TAG, "An error occured when disabling BT controller"))
-				return err;
-
-			auto err = esp_bt_controller_deinit();
-			if (Error::CheckAppendName(err, TAG, "An error occured when deinitializing BT controller"))
-				return err;
+			// Best effort, step by step from the state the stack is really in (an earlier step may have failed, or BLE
+			// provisioning left Bluedroid on). EVENT_BT_DISABLED is set in every case: the upload task waits for it
+			// (WaitIfBluetoothActive), so a failed teardown used to hold the upload until the scheduler's 10-minute
+			// timeout restarted the device (first round after pairing, LRM v2.0.0-rc.2).
+			esp_err_t first = ESP_OK;
+			auto step = [&first](esp_err_t e, const char *what) {
+				if (e != ESP_OK)
+				{
+					ESP_LOGW(TAG, "%s: %s", what, esp_err_to_name(e));
+					if (first == ESP_OK)
+						first = e;
+				}
+			};
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED)
+				step(esp_bluedroid_disable(), "Disabling Bluedroid");
+			if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED)
+				step(esp_bluedroid_deinit(), "Deinitializing Bluedroid");
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED)
+				step(esp_bt_controller_disable(), "Disabling the BT controller");
+			if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED)
+				step(esp_bt_controller_deinit(), "Deinitializing the BT controller");
 
 			xEventGroupSetBits(s_events, EVENT_BT_DISABLED);
 			xEventGroupClearBits(s_events, EVENT_BT_ENABLED);
+			if (first != ESP_OK)
+				return first;
 		}
 
 		return ESP_OK;
@@ -531,7 +559,32 @@ namespace PresenceDetection
 		Measurements::Measurement measurement_onboarded__p(ONBOARDED_MEASUREMENT_PROPERTY_NAME, onboarded__p);
 		secureUploadQueue.AddMeasurement(measurement_onboarded__p);
 
+		// The person tile on the overview. The overview is drawn at the measurement, before this scan: when the count
+		// changed, draw it again with the new one (one extra e-ink refresh, only then).
+		const int shown = onboarded__p > 0 ? s_responseCount : -1;
+		if (shown != LastOccupancy())
+		{
+			s_lastOccupancy = shown;
+			NVS::Set(NVS_NAMESPACE, NVS_LAST_OCCUPANCY_KEY, shown);
+#ifdef M5STACK_COREINK
+			if (GenericESP32Firmware::OverviewShown()) // otherwise the measurement draws it, with this count
+				GenericESP32Firmware::RefreshStatus();
+#endif // M5STACK_COREINK
+		}
+
 		ESP_LOGD(TAG, "task finished.");
+	}
+
+	int LastOccupancy()
+	{
+		if (!s_lastOccupancyRead)
+		{
+			int value = -1;
+			if (NVS::Get(NVS_NAMESPACE, NVS_LAST_OCCUPANCY_KEY, value) == ESP_OK)
+				s_lastOccupancy = value;
+			s_lastOccupancyRead = true;
+		}
+		return s_lastOccupancy;
 	}
 
 	std::string getDevName()

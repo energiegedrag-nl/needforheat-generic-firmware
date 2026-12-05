@@ -1,5 +1,7 @@
 #include <measurements.hpp>
 
+#include <cstring>
+
 constexpr const char *TAG = "Measurements";
 
 namespace Measurements
@@ -9,6 +11,37 @@ namespace Measurements
 	void Measurement::AddFormatter(const std::string &propertyName, const std::string &formatString)
 	{
 		m_formatStrings[propertyName] = formatString;
+	}
+
+	std::string Measurement::Serialize() const
+	{
+		std::string out(8, '\0');
+		int64_t ts = static_cast<int64_t>(m_timestamp);
+		for (int i = 0; i < 8; i++)
+			out[i] = static_cast<char>((ts >> (8 * i)) & 0xFF);
+		out += m_propertyName;
+		out.push_back('\0');
+		out += m_value;
+		return out;
+	}
+
+	bool Measurement::Deserialize(const uint8_t *data, size_t length, Measurement &out)
+	{
+		if (length < 10)
+			return false;
+		int64_t ts = 0;
+		for (int i = 0; i < 8; i++)
+			ts |= static_cast<int64_t>(data[i]) << (8 * i);
+		const char *rest = reinterpret_cast<const char *>(data + 8);
+		size_t restLength = length - 8;
+		const void *zero = memchr(rest, '\0', restLength);
+		if (zero == nullptr || zero == rest)
+			return false;
+		size_t nameLength = static_cast<const char *>(zero) - rest;
+		out.m_propertyName.assign(rest, nameLength);
+		out.m_value.assign(rest + nameLength + 1, restLength - nameLength - 1);
+		out.m_timestamp = static_cast<time_t>(ts);
+		return true;
 	}
 
 	cJSON *Measurement::GetJSON()

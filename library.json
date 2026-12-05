@@ -1,8 +1,8 @@
 {
     "name": "needforheat-generic-firmware",
-    "version": "4.0.0",
-    "description": "Generic firmware library for NeedForHeat devices",
-    "keywords": "needforheat, m5stack, espidf",
+    "version": "5.0.0",
+    "description": "Generic firmware library for NeedForHeat (NFH) measurement devices",
+    "keywords": "nfh, needforheat, m5stack, espidf",
     "repository": {
         "type": "git",
         "url": "https://github.com/energiegedrag-nl/needforheat-generic-firmware.git"
@@ -24,26 +24,10 @@
         {
             "name": "Tiemen Molenaar",
             "url": "https://github.com/Tiemen-M"
-        },
-        {
-            "name": "Joël van de Weg",
-            "url": "https://github.com/JoelvdWeg"
-        },
-        {
-            "name": "Jorrin Kievit",
-            "url": "https://github.com/JorrinKievit"
-        },
-        {
-            "name": "Sjors Smit",
-            "url": "https://github.com/Shorts1999"
-        },
-        {
-            "name": "Stijn Wingens",
-            "url": "https://github.com/stijnwingens"
         }
     ],
     "license": "Apache-2.0",
-    "homepage": "https://energiegedrag.nl/",
+    "homepage": "https://www.energietransitiewindesheim.nl/",
     "examples": [
         {
             "name": "Presence detector",
@@ -52,7 +36,7 @@
     ],
     "dependencies": {
         "bm8563": "https://github.com/tuupola/bm8563",
-        "lovyan03/LovyanGFX": "^0.4.18"
+        "lovyan03/LovyanGFX": "^1.3.0"
     },
     "frameworks": "espidf",
     "platforms": "esp32"
