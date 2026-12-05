@@ -49,15 +49,15 @@
 #include <persistent_store.hpp>
 #include <ota_firmware_updater.hpp>
 
-#ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
+#ifdef CONFIG_NFH_PROV_TRANSPORT_BLE
 #include <network_provisioning/scheme_ble.h>
 #endif // CONFIG_EXAMPLE_PROV_TRANSPORT_BLE
 
-#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
 #include <control_panel.hpp>
 #include <presence_detection.hpp> // LastOccupancy: the person tile
-#endif // CONFIG_TWOMES_PRESENCE_DETECTION
-#if defined(CONFIG_TWOMES_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
+#endif // CONFIG_NFH_PRESENCE_DETECTION
+#if defined(CONFIG_NFH_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
 #include <device_menu.hpp> // the CoreInk dial menu, also without presence detection (P1 firmware)
 #endif
 
@@ -77,23 +77,23 @@
 // serves the test and the production server. The device accepts only the built-in server and the alternatives below.
 // The built-in server is the default for an app that sends no choice: production, unless a build for another
 // deployment sets its own (and then its own alternatives), e.g. in platformio.ini:
-//   build_flags = '-D CONFIG_TWOMES_SERVER_HOSTNAME="api.example.org"'
-//                 '-D CONFIG_TWOMES_ALT_SERVER_HOSTNAMES="api.tst.example.org"'
+//   build_flags = '-D CONFIG_NFH_SERVER_HOSTNAME="api.example.org"'
+//                 '-D CONFIG_NFH_ALT_SERVER_HOSTNAMES="api.tst.example.org"'
 // (Before 4-12-2026 a build had to set CONFIG_TWOMES_TEST_SERVER or CONFIG_TWOMES_PRODUCTION_SERVER; both are gone.)
-#if defined(CONFIG_TWOMES_SERVER_HOSTNAME)
-constexpr const char *TWOMES_SERVER_HOSTNAME = CONFIG_TWOMES_SERVER_HOSTNAME;
+#if defined(CONFIG_NFH_SERVER_HOSTNAME)
+constexpr const char *NFH_SERVER_HOSTNAME = CONFIG_NFH_SERVER_HOSTNAME;
 #else
-constexpr const char *TWOMES_SERVER_HOSTNAME = "api.energiegedrag.nl";
+constexpr const char *NFH_SERVER_HOSTNAME = "api.energiegedrag.nl";
 #endif
 
 // Other servers the app may choose during provisioning. Comma-separated host names. Default: the test server next
 // to the default production server; none next to a server of your own.
-#if defined(CONFIG_TWOMES_ALT_SERVER_HOSTNAMES)
-constexpr const char *TWOMES_ALT_SERVER_HOSTNAMES = CONFIG_TWOMES_ALT_SERVER_HOSTNAMES;
-#elif defined(CONFIG_TWOMES_SERVER_HOSTNAME)
-constexpr const char *TWOMES_ALT_SERVER_HOSTNAMES = "";
+#if defined(CONFIG_NFH_ALT_SERVER_HOSTNAMES)
+constexpr const char *NFH_ALT_SERVER_HOSTNAMES = CONFIG_NFH_ALT_SERVER_HOSTNAMES;
+#elif defined(CONFIG_NFH_SERVER_HOSTNAME)
+constexpr const char *NFH_ALT_SERVER_HOSTNAMES = "";
 #else
-constexpr const char *TWOMES_ALT_SERVER_HOSTNAMES = "api.tst.energiegedrag.nl";
+constexpr const char *NFH_ALT_SERVER_HOSTNAMES = "api.tst.energiegedrag.nl";
 #endif
 constexpr const char *PROV_CONFIG_ENDPOINT = "nfh-config";
 
@@ -103,8 +103,8 @@ constexpr int WIFI_MAX_WAIT_MS = 30 * 1000; // 30 seconds.
 constexpr int NTP_MAX_SYNC_TRIES = 10;
 constexpr int NTP_MAX_WAIT_MS = 2 * 1000; // 2 seconds.
 
-constexpr const char *TAG = "Twomes generic ESP32 firmware library";
-constexpr const char *NVS_NAMESPACE = "twomes_storage";
+constexpr const char *TAG = "NFH generic firmware";
+constexpr const char *NVS_NAMESPACE = "nfh_storage";
 #ifdef M5STACK_COREINK
 // Safety alarm at the start (see Initialize): the next multiple of the shortest round interval, when the clock is set.
 constexpr time_t SAFETY_ALARM_INTERVAL_S = 10 * 60;
@@ -112,7 +112,7 @@ constexpr time_t SAFETY_ALARM_PLAUSIBLE_AFTER_S = 1704067200; // 2024-01-01
 // A provisioned start must reach its first round within this time (Wi-Fi, activation); Mark(TasksStarted) re-arms.
 constexpr uint32_t START_WATCHDOG_S = 11 * 60;
 #endif // M5STACK_COREINK
-constexpr const char *DEVICE_SERVICE_NAME_PREFIX = "TWOMES-";
+constexpr const char *DEVICE_SERVICE_NAME_PREFIX = "NFH-";
 constexpr const char *QR_CODE_PAYLOAD_TEMPLATE = "{\n\"ver\":\"v1\",\n\"name\":\"%s\",\n\"pop\":\"%s\",\n\"transport\":\"ble\"\n}";
 constexpr const char *POST_DEVICE_PAYLOAD_TEMPLATE = "{\n\"name\":\"%s\",\n\"device_type\":\"%s\",\n\"activation_token\":\"%s\"\n}";
 constexpr const char *ACTIVATION_POST_REQUEST_TEMPLATE = "{\"name\":\"%s\"}";
@@ -526,8 +526,8 @@ namespace GenericESP32Firmware
         /** Host names this device may upload to: the built-in one first, then the alternatives. */
         std::vector<std::string> AllowedServerHostnames()
         {
-            std::vector<std::string> hosts{TWOMES_SERVER_HOSTNAME};
-            std::string alt = TWOMES_ALT_SERVER_HOSTNAMES;
+            std::vector<std::string> hosts{NFH_SERVER_HOSTNAME};
+            std::string alt = NFH_ALT_SERVER_HOSTNAMES;
             size_t start = 0;
             while (start < alt.size())
             {
@@ -693,9 +693,9 @@ namespace GenericESP32Firmware
             // This function does not return an error.
             esp_netif_create_default_wifi_sta();
 
-#ifdef CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
+#ifdef CONFIG_NFH_PROV_TRANSPORT_SOFTAP
             esp_netif_create_default_wifi_ap();
-#endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
+#endif // CONFIG_NFH_PROV_TRANSPORT_SOFTAP
 
             wifi_init_config_t wifiInitConfig = WIFI_INIT_CONFIG_DEFAULT();
             err = esp_wifi_init(&wifiInitConfig);
@@ -719,7 +719,7 @@ namespace GenericESP32Firmware
          */
         esp_err_t InitializeGPIO()
         {
-#ifndef CONFIG_TWOMES_CUSTOM_GPIO
+#ifndef CONFIG_NFH_CUSTOM_GPIO
             ESP_LOGD(TAG, "Initializing GPIO.");
 
 #ifdef ESP32DEV
@@ -739,7 +739,7 @@ namespace GenericESP32Firmware
             err = Buttons::ButtonPressHandler::AddButton(BUTTON_WIFI_RESET, "Wi-Fi reset", 0, nullptr, ResetWireless);
             if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_WIFI_RESET to handler"))
                 return err;
-#endif // CONFIG_TWOMES_CUSTOM_GPIO
+#endif // CONFIG_NFH_CUSTOM_GPIO
 
             return ESP_OK;
         }
@@ -754,12 +754,12 @@ namespace GenericESP32Firmware
             ESP_LOGD(TAG, "Initializing provisioning.");
 
             network_prov_mgr_config_t wifiProvConfig = {}; // zero: network_provisioning added fields (e.g. Wi-Fi connection attempts: 0 = default)
-#ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
+#ifdef CONFIG_NFH_PROV_TRANSPORT_BLE
             wifiProvConfig.scheme = network_prov_scheme_ble;
-#endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
-#ifdef CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
+#endif // CONFIG_NFH_PROV_TRANSPORT_SOFTAP
+#ifdef CONFIG_NFH_PROV_TRANSPORT_SOFTAP
             wifiProvConfig.scheme = network_prov_scheme_softap;
-#endif // CONFIG_TWOMES_PROV_TRANSPORT_SOFTAP
+#endif // CONFIG_NFH_PROV_TRANSPORT_SOFTAP
             wifiProvConfig.scheme_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
             wifiProvConfig.app_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
 
@@ -1177,7 +1177,7 @@ namespace GenericESP32Firmware
             s_powerOffTimeout.Start();
 #endif // M5STACK_COREINK
 
-#ifdef CONFIG_TWOMES_PROV_TRANSPORT_BLE
+#ifdef CONFIG_NFH_PROV_TRANSPORT_BLE
             /* This step is only useful when scheme is network_prov_scheme_ble. This will
              * set a custom 128 bit UUID which will be included in the BLE advertisement
              * and will correspond to the primary GATT service that provides provisioning
@@ -1195,7 +1195,7 @@ namespace GenericESP32Firmware
             err = network_prov_scheme_ble_set_service_uuid(serviceUUID);
             if (Error::Check(err, TAG))
                 return err;
-#endif // CONFIG_TWOMES_PROV_TRANSPORT_BLE
+#endif // CONFIG_NFH_PROV_TRANSPORT_BLE
 
             network_prov_security_t security = NETWORK_PROV_SECURITY_1;
             auto datStr = GetDat();
@@ -1402,9 +1402,9 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
             DeviceMenu::Start();
 #endif // M5STACK_COREINK
-#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
             ControlPanel::initialzeButtons();
-#endif // CONFIG_TWOMES_PRESENCE_DETECTION
+#endif // CONFIG_NFH_PRESENCE_DETECTION
         }
     } // namespace
 
@@ -1438,9 +1438,9 @@ namespace GenericESP32Firmware
         powerpin_set();
 #endif // M5STACK_COREINK
 
-#ifdef CONFIG_TWOMES_OTA_FIRMWARE_UPDATE
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
         OTAFirmwareUpdater::CheckUpdateFinishedSuccessfully();
-#endif // CONFIG_TWOMES_OTA_FIRMWARE_UPDATE
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 
         s_deviceTypeName = deviceTypeName;
 
@@ -1500,10 +1500,10 @@ namespace GenericESP32Firmware
         auto err = InitializeWireless();
         Error::CheckAppendName(err, TAG, "An error occured inside GenericFirmware::<unnamed>::InitializeWireless()");
 
-#ifndef CONFIG_TWOMES_CUSTOM_GPIO
+#ifndef CONFIG_NFH_CUSTOM_GPIO
         err = InitializeGPIO();
         Error::CheckAppendName(err, TAG, "An error occured inside GenericFirmware::<unnamed>::InitializeGPIO()");
-#endif // CONFIG_TWOMES_CUSTOM_GPIO
+#endif // CONFIG_NFH_CUSTOM_GPIO
 
         err = InitializeProvisioning();
         Error::CheckAppendName(err, TAG, "An error occured inside GenericFirmware::<unnamed>::InitializeProvisioning()");
@@ -1632,7 +1632,7 @@ namespace GenericESP32Firmware
     void ResetWireless()
     {
         // Blink LED if it is set.
-        // When CONFIG_TWOMES_CUSTOM_GPIO is used, the default value will be GPIO_NUM_MAX.
+        // When CONFIG_NFH_CUSTOM_GPIO is used, the default value will be GPIO_NUM_MAX.
         if (s_wifiResetLED != GPIO_NUM_MAX)
             BlinkLED(s_wifiResetLED, 5);
 
@@ -2099,7 +2099,7 @@ namespace GenericESP32Firmware
         LocalTimeForScreen(now, today); // the clock runs in UTC; people read local time
         bool synchronised = today.tm_year + 1900 >= 2024;
 
-#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
         // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11).
         // Always there with presence detection: "-" before a smartphone is paired (or before the first scan), so the
         // tile does not look like "nobody home". Until 4-12-2026 (evening) it was left out without a paired smartphone, which
@@ -2111,7 +2111,7 @@ namespace GenericESP32Firmware
             if (!hasPersonTile && status.tiles.size() < 3)
                 status.tiles.emplace_back("icon:person", persons >= 0 ? std::to_string(persons) : std::string("-"));
         }
-#endif // CONFIG_TWOMES_PRESENCE_DETECTION
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 
         // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
         // battery is nearly or completely empty (e-ink keeps that image when the device stops).
@@ -2207,7 +2207,7 @@ namespace GenericESP32Firmware
         std::string host;
         if (NVS::Get(NVS_NAMESPACE, "server_host", host) == ESP_OK && !host.empty() && IsAllowedServer(host))
             return host;
-        return TWOMES_SERVER_HOSTNAME;
+        return NFH_SERVER_HOSTNAME;
     }
 
     int PostHTTPSToBackend(const std::string &endpoint,

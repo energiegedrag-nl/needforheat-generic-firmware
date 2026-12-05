@@ -23,7 +23,7 @@ namespace M5CoreInkSpecific
     namespace
     {
         constexpr const char *TAG = "Battery";
-        constexpr const char *NVS_NAMESPACE = "twomes_storage";
+        constexpr const char *NVS_NAMESPACE = "nfh_storage";
         // BatteryMonitor::Serialize; written rarely (see Update). "battery3": the states of earlier models ("battery":
         // 18 J/h; "battery2": 490 J/h and the table of a device that did not switch off) are not carried over, their
         // learning points and factors would be wrong for the Brains4Buildings model.
