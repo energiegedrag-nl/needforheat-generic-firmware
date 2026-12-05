@@ -2014,14 +2014,21 @@ namespace GenericESP32Firmware
         lines.push_back(battery.usb ? "Voeding: ja" : "Voeding: nee");
         if (!battery.usb && battery.hours >= 0)
             lines.push_back("Nog: " + BatteryMonitor::HoursText(battery.hours));
+        if (!battery.usb && battery.extraHours >= 0)
+            lines.push_back("waarvan AAA: " + BatteryMonitor::HoursText(battery.extraHours));
         auto bbase = M5CoreInkSpecific::BatteryBaseDriver::GetStatus();
         if (bbase.present)
         {
             if (bbase.cells_V >= 0)
             {
-                std::snprintf(text, sizeof(text), "Cellen: %.2f V", bbase.cells_V);
+                const char *kind = bbase.chemistry == BatteryBase::Chemistry::Alkaline ? "alkaline "
+                                   : bbase.chemistry == BatteryBase::Chemistry::NiMH ? "NiMH "
+                                                                                      : "";
+                std::snprintf(text, sizeof(text), "AAA: %s%.2f V", kind, bbase.cells_V);
                 lines.push_back(comma(text));
             }
+            if (bbase.left_mAh >= 0)
+                lines.push_back("AAA gegeven: " + std::to_string(static_cast<int>(bbase.used_mAh + 0.5)) + " mAh");
             if (bbase.charging)
                 lines.push_back("Laadt: " + std::to_string(static_cast<int>(bbase.charge_A * 1000 + 0.5)) + " mA");
             else
@@ -2121,14 +2128,18 @@ namespace GenericESP32Firmware
                 if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
                     Buzzer::Buzz(150, 3);
                 Screen::Instance().DisplayMessage("Batterij bijna leeg",
-                                        {"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
+                                        battery.extraHours >= 0
+                                            ? std::vector<std::string>{"Vervang de AAA-batterijen", "of sluit de USB-voeding aan."}
+                                            : std::vector<std::string>{"Sluit de USB-voeding aan.", "Het apparaat meet daarna gewoon verder."},
                                         "lading " + std::to_string(static_cast<int>(battery.soc * 100 + 0.5)) + "%");
                 return;
             }
             if (battery.level == BatteryMonitor::Level::Empty)
             {
                 Screen::Instance().DisplayMessage("Batterij leeg",
-                                        {"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
+                                        battery.extraHours >= 0
+                                            ? std::vector<std::string>{"Het apparaat stopt met meten.", "Vervang de AAA-batterijen of sluit de USB-voeding aan."}
+                                            : std::vector<std::string>{"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
                                         "");
                 return;
             }

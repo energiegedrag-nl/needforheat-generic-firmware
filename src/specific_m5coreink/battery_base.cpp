@@ -1,7 +1,9 @@
 #include <specific_m5coreink/battery_base.hpp>
 
 #include <cstdint>
+#include <ctime>
 #include <mutex>
+#include <string>
 
 #include <i2c_hal.h>
 #include <esp_log.h>
@@ -21,6 +23,8 @@ namespace M5CoreInkSpecific
             constexpr const char *TAG = "BatteryBASE";
             constexpr const char *NVS_NAMESPACE = "nfh_storage";
             constexpr const char *NVS_KEY_STARTS = "bbase_starts";
+            constexpr const char *NVS_KEY_CELLS = "bbase_cells"; // BatteryBase::Serialize(CellsState)
+            constexpr time_t CLOCK_SET_AFTER = 1704067200;       // 2024: before that the clock is not set yet
 
             constexpr uint8_t ADS1115_ADDRESS = 0x48;
             constexpr uint8_t PCA9536_ADDRESS = 0x41;
@@ -44,9 +48,13 @@ namespace M5CoreInkSpecific
             constexpr const char *CELLS_PROPERTY = "bbase_cells__V";
             constexpr const char *CHARGE_PROPERTY = "bbase_charge__A";
             constexpr const char *STARTS_PROPERTY = "bbase_starts";
+            constexpr const char *USED_PROPERTY = "bbase_used__mAh";
+            constexpr const char *TYPE_PROPERTY = "bbase_cells_type";
+            constexpr const char *FORCE_FAILED_PROPERTY = "bbase_force_failed";
 
             std::mutex s_mutex;
             Status s_status;
+            BatteryBase::CellsState s_cells;
             uint8_t s_output = 0; // PCA9536 output register as written
 
             auto secureUploadQueue = SecureUpload::Queue::GetInstance();
@@ -111,6 +119,21 @@ namespace M5CoreInkSpecific
                 s_status.charging = s_status.charge_A > BatteryBase::Policy().chargingAbove_A;
             }
 
+            /** Copy the cell estimate into s_status; the caller holds s_mutex. */
+            void UpdateCellsStatusLocked()
+            {
+                s_status.chemistry = s_cells.chemistry;
+                s_status.used_mAh = s_cells.used_mAh;
+                s_status.left_mAh = BatteryBase::Left_mAh(s_cells, s_status.cells_V);
+            }
+
+            void SaveCellsLocked()
+            {
+                auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_CELLS, BatteryBase::Serialize(s_cells));
+                if (err != ESP_OK)
+                    ESP_LOGW(TAG, "Could not store the cell estimate: %s", esp_err_to_name(err));
+            }
+
             void InhibitLocked()
             {
                 if (s_output & PIN_INHIBIT)
@@ -148,9 +171,29 @@ namespace M5CoreInkSpecific
             if (NVS::Get(NVS_NAMESPACE, NVS_KEY_STARTS, starts) == ESP_OK)
                 s_status.starts = starts;
 
+            std::string cells;
+            s_cells = BatteryBase::CellsState();
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_CELLS, cells) == ESP_OK && !BatteryBase::Parse(cells, s_cells))
+                ESP_LOGW(TAG, "Ignoring unreadable cell estimate in NVS: %s", cells.c_str());
+
             MeasureLocked();
-            ESP_LOGI(TAG, "Cells %.3f V, charge %.1f mA%s, %u charges started.", s_status.cells_V,
-                     s_status.charge_A * 1000, s_status.charging ? " (charging)" : "", static_cast<unsigned>(s_status.starts));
+            // At rest (no charge running): other cells put in, or this set a little lower.
+            if (!s_status.charging && s_status.cells_V > 0)
+            {
+                bool newSet = s_cells.lowestRest_V < 0 ||
+                              s_status.cells_V >= s_cells.lowestRest_V + BatteryBase::CellsModel().newSetRise_V;
+                if (BatteryBase::OnRest(s_cells, s_status.cells_V))
+                {
+                    SaveCellsLocked();
+                    if (newSet)
+                        ESP_LOGI(TAG, "New cells: %s, %.3f V at rest.",
+                                 s_cells.chemistry == BatteryBase::Chemistry::Alkaline ? "alkaline" : "NiMH", s_status.cells_V);
+                }
+            }
+            UpdateCellsStatusLocked();
+            ESP_LOGI(TAG, "Cells %.3f V, charge %.1f mA%s, %u charges started, %.0f mAh used, %.0f mAh left.",
+                     s_status.cells_V, s_status.charge_A * 1000, s_status.charging ? " (charging)" : "",
+                     static_cast<unsigned>(s_status.starts), s_cells.used_mAh, s_status.left_mAh);
             return true;
         }
 
@@ -185,7 +228,10 @@ namespace M5CoreInkSpecific
                 ESP_LOGI(TAG, "Charge started at LiPo %.2f V, cells %.3f V: now %.1f mA.", lipo_V, s_status.cells_V,
                          s_status.charge_A * 1000);
                 if (!s_status.charging)
+                {
+                    s_status.forceFailed = true;
                     ESP_LOGW(TAG, "No charge current after FORCE.");
+                }
                 break;
             case BatteryBase::Action::None:
                 break;
@@ -197,6 +243,14 @@ namespace M5CoreInkSpecific
             std::lock_guard<std::mutex> lock(s_mutex);
             if (s_status.present)
                 InhibitLocked();
+        }
+
+        double CellsLeft_J()
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            if (!s_status.present || s_cells.lowestRest_V < 0)
+                return -1;
+            return BatteryBase::Left_J(s_cells, s_status.cells_V);
         }
 
         Status GetStatus()
@@ -214,11 +268,19 @@ namespace M5CoreInkSpecific
                     return;
                 // Fresh values each round (the CoreInk stays on while on USB or with rounds close together).
                 MeasureLocked();
+                time_t now = time(nullptr);
+                if (now >= CLOCK_SET_AFTER && s_status.charge_A >= 0 &&
+                    BatteryBase::CountCharge(s_cells, s_status.charge_A, static_cast<int64_t>(now)))
+                    SaveCellsLocked();
+                UpdateCellsStatusLocked();
                 status = s_status;
             }
             Measurements::Measurement::AddFormatter(CELLS_PROPERTY, "%.3f");
             Measurements::Measurement::AddFormatter(CHARGE_PROPERTY, "%.4f");
             Measurements::Measurement::AddFormatter(STARTS_PROPERTY, "%d");
+            Measurements::Measurement::AddFormatter(USED_PROPERTY, "%.1f");
+            Measurements::Measurement::AddFormatter(TYPE_PROPERTY, "%d");
+            Measurements::Measurement::AddFormatter(FORCE_FAILED_PROPERTY, "%d");
             if (status.cells_V >= 0)
             {
                 Measurements::Measurement cells(CELLS_PROPERTY, static_cast<float>(status.cells_V));
@@ -231,6 +293,18 @@ namespace M5CoreInkSpecific
             }
             Measurements::Measurement starts(STARTS_PROPERTY, static_cast<int>(status.starts));
             secureUploadQueue.AddMeasurement(starts);
+            if (status.chemistry != BatteryBase::Chemistry::Unknown)
+            {
+                Measurements::Measurement used(USED_PROPERTY, static_cast<float>(status.used_mAh));
+                secureUploadQueue.AddMeasurement(used);
+                Measurements::Measurement type(TYPE_PROPERTY, static_cast<int>(status.chemistry));
+                secureUploadQueue.AddMeasurement(type);
+            }
+            if (status.forceFailed)
+            {
+                Measurements::Measurement failed(FORCE_FAILED_PROPERTY, 1);
+                secureUploadQueue.AddMeasurement(failed);
+            }
         }
     } // namespace BatteryBaseDriver
 } // namespace M5CoreInkSpecific

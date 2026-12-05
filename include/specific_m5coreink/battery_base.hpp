@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include <util/battery_base_cells.hpp>
 #include <util/battery_base_policy.hpp>
 
 namespace M5CoreInkSpecific
@@ -22,6 +23,10 @@ namespace M5CoreInkSpecific
             bool charging = false;
             BatteryBase::Action action = BatteryBase::Action::None; // what this boot did
             uint32_t starts = 0;   // charges started by the firmware (kept in NVS)
+            bool forceFailed = false; // this boot: a FORCE pulse gave no charge current
+            BatteryBase::Chemistry chemistry = BatteryBase::Chemistry::Unknown; // of the cells now in (kept in NVS)
+            double used_mAh = 0;   // charge counted into the LiPo from these cells
+            double left_mAh = -1;  // what they can still give; -1: unknown
         };
 
         /**
@@ -43,7 +48,14 @@ namespace M5CoreInkSpecific
         /** The latest status (present = false without a BatteryBASE). */
         Status GetStatus();
 
-        /** Add bbase_cells__V, bbase_charge__A and bbase_starts to the upload queue (only with a BatteryBASE). */
+        /** Energy the cells can still put into the LiPo (J); -1 without a BatteryBASE or before its first reading. */
+        double CellsLeft_J();
+
+        /**
+         * Measure again, count the charge delivered since the previous round, and add bbase_cells__V, bbase_charge__A,
+         * bbase_starts, bbase_used__mAh, bbase_cells_type (1 NiMH, 2 alkaline) and, in a round whose FORCE gave no
+         * current, bbase_force_failed to the upload queue (only with a BatteryBASE).
+         */
         void AddMeasurements();
     } // namespace BatteryBaseDriver
 } // namespace M5CoreInkSpecific
