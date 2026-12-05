@@ -8,7 +8,7 @@ namespace ESP32Dev
         gpio_config_t gpioConfigIn = {};
         gpioConfigIn.intr_type = GPIO_INTR_NEGEDGE;
         gpioConfigIn.mode = GPIO_MODE_INPUT;
-        gpioConfigIn.pin_bit_mask = 1ULL << BUTTON_WIFI_RESET; // only called without CONFIG_TWOMES_CUSTOM_GPIO (then < GPIO_NUM_MAX)
+        gpioConfigIn.pin_bit_mask = 1ULL << BUTTON_WIFI_RESET; // only called without CONFIG_NFH_CUSTOM_GPIO (then < GPIO_NUM_MAX)
         gpioConfigIn.pull_down_en = GPIO_PULLDOWN_DISABLE;
         gpioConfigIn.pull_up_en = GPIO_PULLUP_ENABLE;
 

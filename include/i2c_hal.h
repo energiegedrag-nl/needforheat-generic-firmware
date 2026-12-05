@@ -25,9 +25,9 @@ bool i2c_hal_probe(uint8_t address);
 int32_t i2c_hal_read(void *handle, uint8_t address, uint8_t reg, uint8_t *buffer, uint16_t size);
 int32_t i2c_hal_write(void *handle, uint8_t address, uint8_t reg, const uint8_t *buffer, uint16_t size);
 
-// functions from twomes source for compatibility
-esp_err_t twomes_i2c_write(uint8_t address, uint8_t *buffer, uint8_t len, bool sendStop);
-esp_err_t twomes_i2c_read(uint8_t address, uint8_t *buffer, uint8_t len);
+// nfh_i2c_write/read: the interface of the older SCD41 sources, kept for compatibility
+esp_err_t nfh_i2c_write(uint8_t address, uint8_t *buffer, uint8_t len, bool sendStop);
+esp_err_t nfh_i2c_read(uint8_t address, uint8_t *buffer, uint8_t len);
 
 #ifdef __cplusplus
 }

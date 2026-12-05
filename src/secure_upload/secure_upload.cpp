@@ -41,7 +41,7 @@ namespace SecureUpload
 
 	namespace
 	{
-		constexpr const char *NVS_NAMESPACE = "twomes_storage";
+		constexpr const char *NVS_NAMESPACE = "nfh_storage";
 		// Time of the last successful upload, kept across power-offs: on battery the CoreInk switches off between
 		// rounds and uploads once per few hours (UploadPolicy::IsUploadDue). One write per upload moment, about 8 a
 		// day: next to the per-round NVS writes (round breadcrumbs) this adds about 1 %.
