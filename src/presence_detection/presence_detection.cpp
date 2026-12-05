@@ -29,6 +29,9 @@
 #include <util/nvs.hpp>
 #include <util/strings.hpp>
 #include <util/buzzer.hpp>
+#ifdef M5STACK_COREINK
+#include <generic_esp_32.hpp> // RefreshStatus: the person tile after the scan
+#endif // M5STACK_COREINK
 
 constexpr const char *TAG = "Presence detection";
 constexpr const char *NVS_NAMESPACE = "twomes_storage";
@@ -136,6 +139,11 @@ namespace PresenceDetection
 		static bool s_initialized = false;
 
 		static int s_responseCount = 0;
+
+		// LastOccupancy(): the count for the person tile, -1: none.
+		constexpr const char *NVS_LAST_OCCUPANCY_KEY = "occ_shown";
+		static int s_lastOccupancy = -1;
+		static bool s_lastOccupancyRead = false;
 
 		static EventGroupHandle_t s_events = xEventGroupCreate();
 
@@ -551,7 +559,32 @@ namespace PresenceDetection
 		Measurements::Measurement measurement_onboarded__p(ONBOARDED_MEASUREMENT_PROPERTY_NAME, onboarded__p);
 		secureUploadQueue.AddMeasurement(measurement_onboarded__p);
 
+		// The person tile on the overview. The overview is drawn at the measurement, before this scan: when the count
+		// changed, draw it again with the new one (one extra e-ink refresh, only then).
+		const int shown = onboarded__p > 0 ? s_responseCount : -1;
+		if (shown != LastOccupancy())
+		{
+			s_lastOccupancy = shown;
+			NVS::Set(NVS_NAMESPACE, NVS_LAST_OCCUPANCY_KEY, shown);
+#ifdef M5STACK_COREINK
+			if (GenericESP32Firmware::OverviewShown()) // otherwise the measurement draws it, with this count
+				GenericESP32Firmware::RefreshStatus();
+#endif // M5STACK_COREINK
+		}
+
 		ESP_LOGD(TAG, "task finished.");
+	}
+
+	int LastOccupancy()
+	{
+		if (!s_lastOccupancyRead)
+		{
+			int value = -1;
+			if (NVS::Get(NVS_NAMESPACE, NVS_LAST_OCCUPANCY_KEY, value) == ESP_OK)
+				s_lastOccupancy = value;
+			s_lastOccupancyRead = true;
+		}
+		return s_lastOccupancy;
 	}
 
 	std::string getDevName()

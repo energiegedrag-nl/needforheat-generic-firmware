@@ -109,6 +109,14 @@ namespace Scheduler
 			return bits;
 		}
 
+		/** Whether a task runs in the round at roundTime: its run condition, else its interval. */
+		bool TaskDue(const Task &task, time_t roundTime)
+		{
+			if (task.runsThisRound != nullptr)
+				return task.runsThisRound(roundTime);
+			return roundTime % static_cast<time_t>(task.interval_s) == 0;
+		}
+
 		/**
 		 * Calculates the next time a task has to run.
 		 *
@@ -122,6 +130,8 @@ namespace Scheduler
 
 			for (const auto &task : s_tasks)
 			{
+				if (task.runsThisRound != nullptr)
+					continue; // runs in rounds of the other tasks
 				// Calculate the next time this this task has to run.
 				time_t nextTaskTime_s = (currentTaskTime_s / (time_t)task.interval_s + 1) * (time_t)task.interval_s;
 				nextTaskTimes_s.push_back(nextTaskTime_s);
@@ -202,7 +212,7 @@ namespace Scheduler
 				{
 					// Check if the bootMinute is exactly a multiple of the interval
 					// or tasks need to run immediately.
-					if (GetCurrentTaskTime() % static_cast<time_t>(task.interval_s) == 0 || runAllNow)
+					if (runAllNow || TaskDue(task, GetCurrentTaskTime()))
 					{
 						ESP_LOGD(TAG, "Starting task \"%s\".", task.name.c_str());
 
@@ -276,7 +286,7 @@ namespace Scheduler
 			return;
 		}
 
-		Task task = {function, name, stackDepth, params, priority, interval_s, id};
+		Task task = {function, name, stackDepth, params, priority, interval_s, id, nullptr};
 
 		s_tasks.push_back(std::move(task));
 
@@ -292,6 +302,30 @@ namespace Scheduler
 		}
 
 		return nullptr;
+	}
+
+	void SetRunCondition(const std::string &name, bool (*runsThisRound)(time_t roundTime))
+	{
+		auto task = GetTask(name);
+		if (task != nullptr)
+			task->runsThisRound = runsThisRound;
+	}
+
+	bool RunsThisRound(const std::string &name, time_t roundTime)
+	{
+		for (const auto &task : s_tasks)
+			if (task.name == name)
+				return TaskDue(task, roundTime);
+		return false;
+	}
+
+	time_t ShortestInterval()
+	{
+		time_t shortest = 0;
+		for (const auto &task : s_tasks)
+			if (task.runsThisRound == nullptr && (shortest == 0 || static_cast<time_t>(task.interval_s) < shortest))
+				shortest = static_cast<time_t>(task.interval_s);
+		return shortest > 0 ? shortest : static_cast<time_t>(Interval::MINUTES_10);
 	}
 
 	void ClearTasks()

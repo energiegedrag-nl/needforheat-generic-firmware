@@ -138,4 +138,12 @@ namespace SecureUpload
         Lock lock;
         return s_log->GetStats().pending;
     }
+
+    double PersistentStore::Fill()
+    {
+        if (!m_available)
+            return 0;
+        Lock lock;
+        return s_log->Fill();
+    }
 } // namespace SecureUpload

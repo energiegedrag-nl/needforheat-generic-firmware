@@ -63,4 +63,16 @@ namespace DeviceMenu
      * stays on until a while after it, then closes the menu and switches off.
      */
     int SecondsSinceInput();
+
+    /**
+     * Open the menu as if the dial was used: after a wake by the wheel press (deep sleep on USB), which should show
+     * the menu, not start a round.
+     */
+    void Open();
+
+    /**
+     * How long the module stays on after the last dial input before it switches off: 30 s, but 2 minutes in the
+     * smartphones list (pairing a phone takes a while on the phone: Bluetooth settings, search, pair).
+     */
+    int IdleBeforePowerOff_s();
 } // namespace DeviceMenu

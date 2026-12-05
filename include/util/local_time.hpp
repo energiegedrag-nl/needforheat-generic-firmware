@@ -185,7 +185,7 @@ namespace LocalTime
 	}
 
 	/** When the last upload was, for the footer next to the upload icon: today "14:10", within the last 6 days the
-	 *  weekday ("di"), older the date ("11 nov"). */
+	 *  weekday and time ("di 14:10": with uploads up to 24 h apart the time still matters), older the date ("11 nov"). */
 	inline std::string SentNl(const struct tm &sent, const struct tm &today, bool todayKnown)
 	{
 		if (todayKnown && sent.tm_year == today.tm_year && sent.tm_yday == today.tm_yday)
@@ -197,6 +197,12 @@ namespace LocalTime
 		long days = todayKnown ? static_cast<long>(DaysFromCivil(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday) -
 												   DaysFromCivil(sent.tm_year + 1900, sent.tm_mon + 1, sent.tm_mday))
 							   : 99;
-		return days >= 1 && days <= 6 ? std::string(WeekdayNl(sent)) : DateNl(sent, false);
+		if (days >= 1 && days <= 6)
+		{
+			char text[16];
+			std::snprintf(text, sizeof(text), "%s %02d:%02d", WeekdayNl(sent), sent.tm_hour, sent.tm_min);
+			return text;
+		}
+		return DateNl(sent, false);
 	}
 } // namespace LocalTime

@@ -10,6 +10,7 @@
 #include <esp_sntp.h>
 #include <esp_app_desc.h>
 #include <esp_rom_crc.h>
+#include <esp_sleep.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
@@ -54,6 +55,7 @@
 
 #ifdef CONFIG_TWOMES_PRESENCE_DETECTION
 #include <control_panel.hpp>
+#include <presence_detection.hpp> // LastOccupancy: the person tile
 #endif // CONFIG_TWOMES_PRESENCE_DETECTION
 #if defined(CONFIG_TWOMES_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
 #include <device_menu.hpp> // the CoreInk dial menu, also without presence detection (P1 firmware)
@@ -843,54 +845,102 @@ namespace GenericESP32Firmware
             ESP_LOGD(TAG, "Post provisioning tasks ran");
         }
 
-        /**
-         * Start Wi-Fi.
-         *
-         * @returns ESP error.
-         */
-        /**
-         * On battery: upload only once per UploadPolicy::BATTERY_UPLOAD_INTERVAL_S (TODO #batch). A round between
-         * upload moments does not start Wi-Fi at all; its measurements wait in the persistent buffer. Only for a round
-         * started by the RTC alarm: a start by hand (power button, reset, flashing) uploads, and so does a round with a
-         * firmware version the server has not heard of yet (booted_fw).
-         */
-        bool DeferUploadThisRound()
+        // Upload schedule on battery (TODO #batch): the attempt state next to the last successful upload, which
+        // SecureUpload keeps. Written once per upload attempt (about 8 a day on battery).
+        constexpr const char *NVS_KEY_UPLOAD_FAILURES = "up_fail";
+        constexpr const char *NVS_KEY_UPLOAD_RETRY = "up_retry";
+
+        bool ClockSynced(time_t now)
         {
-#ifdef M5STACK_COREINK
-            if (!rtc_woken_by_alarm())
-                return false;
-            std::string reported;
-            if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
-                return false;
-            time_t now = time(nullptr);
             struct tm utc = {};
             gmtime_r(&now, &utc);
-            bool synced = utc.tm_year + 1900 >= 2024;
-            time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
-            uint32_t pending = SecureUpload::PersistentStore::GetInstance().Pending();
-            if (!SecureUpload::PersistentStore::GetInstance().Available())
-                return false; // no buffer on flash: the measurements would be lost at the power-off
-            bool due = UploadPolicy::IsUploadDue(now, last, pending, synced);
-            ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u waiting).", due ? "now" : "later",
-                     static_cast<long long>(last > 0 ? now - last : -1), static_cast<unsigned>(pending));
-            return !due;
+            return utc.tm_year + 1900 >= 2024;
+        }
+
+        /** Local time minus UTC at utc (server offset, else the Dutch rule), for the clock times of the schedule. */
+        int64_t UtcOffsetAt(time_t utc)
+        {
+            std::lock_guard<std::mutex> lock(s_displayOffsetMutex);
+            return LocalTime::Offset_s(utc, DisplayOffsetLocked());
+        }
+
+        UploadPolicy::State LoadUploadState()
+        {
+            UploadPolicy::State state;
+            state.lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
+            uint32_t value = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, value) == ESP_OK)
+                state.failures = value;
+            value = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, value) == ESP_OK)
+                state.nextRetry = value;
+            return state;
+        }
+
+        /**
+         * On battery with a buffer on flash the upload follows the schedule; on mains, or without the buffer (the
+         * measurements would be lost at the power-off), every round.
+         */
+        bool UploadFollowsSchedule()
+        {
+#ifdef M5STACK_COREINK
+            return !OnMains() && SecureUpload::PersistentStore::GetInstance().Available();
 #else
             return false;
 #endif
         }
 
+        /** Upload measurement_interval__s, upload_interval__s and upload_offset__s when they changed (NVS reported_iv). */
+        void ReportIntervals()
+        {
+            const time_t now = time(nullptr);
+            if (!ClockSynced(now))
+                return; // the measurements would be dropped as implausible: next start
+            const int measurement = static_cast<int>(Scheduler::ShortestInterval());
+#ifdef M5STACK_COREINK
+            const int upload = static_cast<int>(ScheduledUploadInterval_s()); // on battery; on USB every round
+#else
+            const int upload = measurement; // on mains: every round
+#endif
+            const int offset = static_cast<int>(UploadPolicy::UPLOAD_OFFSET_S);
+            const std::string current = std::to_string(measurement) + "/" + std::to_string(upload) + "/" + std::to_string(offset);
+            std::string reported;
+            if (NVS::Get(NVS_NAMESPACE, "reported_iv", reported) == ESP_OK && reported == current)
+                return;
+            ESP_LOGI(TAG, "Reporting intervals %s (last reported: %s).", current.c_str(),
+                     reported.empty() ? "none" : reported.c_str());
+            Measurements::Measurement::AddFormatter("measurement_interval__s", "%d");
+            Measurements::Measurement::AddFormatter("upload_interval__s", "%d");
+            Measurements::Measurement::AddFormatter("upload_offset__s", "%d");
+            auto &queue = SecureUpload::Queue::GetInstance();
+            queue.AddMeasurement(Measurements::Measurement("measurement_interval__s", measurement, now));
+            queue.AddMeasurement(Measurements::Measurement("upload_interval__s", upload, now));
+            queue.AddMeasurement(Measurements::Measurement("upload_offset__s", offset, now));
+            NVS::Set(NVS_NAMESPACE, "reported_iv", current);
+        }
+
+        /**
+         * Start Wi-Fi.
+         *
+         * @returns ESP error.
+         */
         esp_err_t StartWireless()
         {
             s_wifiStarted = true;
             bool mains = OnMains();
-            if (!s_wifiInitialized && !mains && DeferUploadThisRound())
+            // Wi-Fi is the cost of a round on battery: ask the scheduler whether the upload task runs this round.
+            const bool scheduled = !mains && UploadFollowsSchedule();
+            if (!s_wifiInitialized && scheduled &&
+                !Scheduler::RunsThisRound(GenericTasks::UPLOAD_TASK_NAME, time(nullptr)))
             {
-                // Between upload moments: no Wi-Fi this round. "Nu meten" lifts it (RequestWifiAttempt).
+                // Between upload moments, or waiting to retry: no Wi-Fi this round. "Nu meten" lifts it
+                // (RequestWifiAttempt).
                 s_deferUpload = true;
                 s_skipWifiThisRound = true;
                 return ESP_OK;
             }
-            if (!s_wifiInitialized && !mains)
+            // With the schedule the upload's own backoff (1, 2, 4, 8 rounds) replaces the Wi-Fi search backoff below.
+            if (!s_wifiInitialized && !mains && !scheduled)
             {
                 // On battery after failed searches: skip the search in some rounds (kept across boots in NVS).
                 uint32_t skip = 0;
@@ -922,6 +972,8 @@ namespace GenericESP32Firmware
             s_wifiLostAt.compare_exchange_strong(expected, time(nullptr));
             if (mains)
                 ScheduleReconnect();
+            else if (scheduled)
+                s_skipWifiThisRound = true; // the upload counts this as a failed attempt and backs off
             else
             {
                 uint32_t fails = 0;
@@ -1286,6 +1338,24 @@ namespace GenericESP32Firmware
             vTaskDelay(Delay::Seconds(delay_s));
             esp_restart();
         }
+
+        /**
+         * The dial: the menu (Status, Batterij, Nu meten, Wifi opnieuw, ...) and, with presence detection, its
+         * "Smartphones" list. Once per start: after a wheel wake early, before Wi-Fi; otherwise after activation.
+         */
+        void StartDial()
+        {
+            static bool started = false;
+            if (started)
+                return;
+            started = true;
+#ifdef M5STACK_COREINK
+            DeviceMenu::Start();
+#endif // M5STACK_COREINK
+#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+            ControlPanel::initialzeButtons();
+#endif // CONFIG_TWOMES_PRESENCE_DETECTION
+        }
     } // namespace
 
     void SetShortName(const std::string &shortName)
@@ -1353,6 +1423,19 @@ namespace GenericESP32Firmware
             }
             RoundTrace::ArmWatchdog(START_WATCHDOG_S);
         }
+
+        // On USB the module sleeps between rounds and the wheel press wakes it: that press is for the menu only, not
+        // for a round (before 4-12-2026 it measured and uploaded at once, and its Bluetooth scan got in the way of
+        // pairing a phone). Open the menu now, before Wi-Fi and activation: after them it took seconds (4-12-2026).
+        // "Nu meten" in the menu still measures; the next round comes at its time.
+        const bool wheelWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && !GetBearer().empty();
+        if (wheelWake)
+        {
+            ESP_LOGI(TAG, "Woken by the wheel press: opening the menu.");
+            StartDial();
+            DeviceMenu::Open();
+        }
 #endif // M5STACK_COREINK
 
         auto err = InitializeWireless();
@@ -1387,13 +1470,7 @@ namespace GenericESP32Firmware
         if (GetBearer().empty())
             HandleActivationFailure(); // does not return
 
-#ifdef M5STACK_COREINK
-        // The dial menu (Status, Batterij, Nu meten, Wifi opnieuw, ...); presence detection adds "Smartphones".
-        DeviceMenu::Start();
-#endif // M5STACK_COREINK
-#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
-        ControlPanel::initialzeButtons();
-#endif // CONFIG_TWOMES_PRESENCE
+        StartDial(); // done already after a wheel wake
 
 #ifdef M5STACK_COREINK
         // On battery the module is off between rounds and the RTC alarm switches it on for the next one. Such a start
@@ -1401,11 +1478,16 @@ namespace GenericESP32Firmware
         // Any other start (power button, reset, flashing, plugging in) fetches the info page and measures at once, so
         // the overview is back within a minute instead of at the next interval (up to 10 minutes of "wait"). Right
         // after pairing the "Koppelen" steps stay until the first measurement, which PostProvisioning sends.
-        const bool scheduledRound = rtc_woken_by_alarm();
-        if (!scheduledRound)
+        // On USB the power stays through the power-off and the module sleeps instead; its timer wakes it a few seconds
+        // before the next round. That start is a scheduled round too: the scheduler runs it at its time. Counted as a
+        // start by hand it ran an extra round right before the real one (4-12-2026).
+        const bool timerWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+        const bool scheduledRound = rtc_woken_by_alarm() || timerWake;
+        if (!scheduledRound && !wheelWake)
             RefreshInfoURL();
         Screen::Instance().SetInfoQRDetails(GetInfoURL(), QR_PADDING, POST_PROVISIONING_INFO_TEXT);
-        if (!s_pairingShown && !scheduledRound)
+        if (!s_pairingShown && !scheduledRound && !wheelWake)
         {
             Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Opgestart") : s_shortName,
                                     {"Opgestart.", "De module meet nu; de metingen verschijnen zo."}, "");
@@ -1429,6 +1511,11 @@ namespace GenericESP32Firmware
                 OTAFirmwareUpdater::LogFirmwareToBackend("booted_fw", running);
             }
         }
+
+        // The intervals this firmware works with, next to booted_fw: the server keeps them per device, so they stay known
+        // when the firmware version has long left the mirror (TODO #batch, server-api TODO #interval). Sent when they
+        // differ from the last report: a new version, or (later) new intervals from the server.
+        ReportIntervals();
 
         RoundTrace::Mark(RoundTrace::Ready);
         ESP_LOGI(TAG, "Finished initialization.");
@@ -1528,6 +1615,70 @@ namespace GenericESP32Firmware
         return s_deferUpload;
     }
 
+    int64_t ScheduledUploadInterval_s()
+    {
+        return UploadPolicy::EffectiveUploadInterval(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S,
+                                                      Scheduler::ShortestInterval());
+    }
+
+    bool UploadDueThisRound(time_t roundTime)
+    {
+        if (!UploadFollowsSchedule())
+            return true; // on mains (or without a buffer on flash): every round
+#ifdef M5STACK_COREINK
+        if (!rtc_woken_by_alarm())
+            return true; // a start by hand (power button, reset, flashing) uploads
+#endif
+        std::string reported;
+        if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
+            return true; // the server has not heard of this version yet (booted_fw, intervals)
+        const time_t now = roundTime > 0 ? roundTime : time(nullptr);
+        const auto state = LoadUploadState();
+        const int64_t interval = ScheduledUploadInterval_s();
+        const bool halfFull = SecureUpload::PersistentStore::GetInstance().Fill() >= 0.5;
+        const bool due = UploadPolicy::IsUploadDue(now, state, ClockSynced(now), UtcOffsetAt(now), interval, halfFull);
+        ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u failed, %u waiting).", due ? "now" : "later",
+                 static_cast<long long>(state.lastUpload > 0 ? now - state.lastUpload : -1),
+                 static_cast<unsigned>(state.failures),
+                 static_cast<unsigned>(SecureUpload::PersistentStore::GetInstance().Pending()));
+        return due;
+    }
+
+    void RecordUploadAttempt(bool success)
+    {
+        const time_t now = time(nullptr);
+        auto before = LoadUploadState();
+        auto after = UploadPolicy::AfterAttempt(before, success, now, UtcOffsetAt(now), ScheduledUploadInterval_s(),
+                                                Scheduler::ShortestInterval());
+        if (after.failures != before.failures)
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, after.failures);
+        if (after.nextRetry != before.nextRetry)
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, static_cast<uint32_t>(after.nextRetry));
+        if (!success)
+            ESP_LOGW(TAG, "Upload failed (%u in a row); next try not before %lld s from now.",
+                     static_cast<unsigned>(after.failures), static_cast<long long>(after.nextRetry - now));
+    }
+
+    bool UploadsFailing()
+    {
+        uint32_t failures = 0;
+        return NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, failures) == ESP_OK && failures > 0;
+    }
+
+    time_t NextUploadMoment()
+    {
+        if (!UploadFollowsSchedule())
+            return 0;
+        const time_t now = time(nullptr);
+        if (!ClockSynced(now))
+            return 0;
+        auto state = LoadUploadState();
+        int64_t next = UploadPolicy::NextSlotAfter(now, UtcOffsetAt(now), ScheduledUploadInterval_s());
+        if (state.failures > 0 && state.nextRetry > now && state.nextRetry < next)
+            next = state.nextRetry;
+        return static_cast<time_t>(next);
+    }
+
     void RequestWifiAttempt()
     {
         s_deferUpload = false;
@@ -1563,17 +1714,109 @@ namespace GenericESP32Firmware
         bool s_haveStatus = false;
 
         void DrawStatus(Screen::Status status, time_t measured);
+
+        // The last overview, kept through deep sleep (on USB the module sleeps between rounds; RTC memory stays). A
+        // wake by the wheel press does not measure: closing its menu showed "Gekoppeld" instead of the overview, as if
+        // the module had just been paired (4-12-2026). Fields joined by SEP; cleared at a power-on (not on battery,
+        // where every start is a power-on and measures).
+        constexpr uint32_t SAVED_STATUS_MAGIC = 0x4E465353; // "NFSS"
+        constexpr char SAVED_STATUS_SEP = '\x1e';
+        RTC_DATA_ATTR uint32_t s_savedStatusMagic;
+        RTC_DATA_ATTR int64_t s_savedStatusTime;
+        RTC_DATA_ATTR char s_savedStatus[512];
+
+        void SaveStatus(const Screen::Status &status, time_t measured)
+        {
+            std::string text;
+            auto add = [&text](const std::string &field)
+            {
+                text += field;
+                text += SAVED_STATUS_SEP;
+            };
+            add(status.date);
+            add(status.wifiConnected ? "1" : "0");
+            add(status.badge);
+            add(status.device);
+            add(std::to_string(status.battery));
+            add(status.bigLabel);
+            add(status.bigValue);
+            add(status.bigUnit);
+            add(std::to_string(status.tiles.size()));
+            for (const auto &tile : status.tiles)
+            {
+                add(tile.first);
+                add(tile.second);
+            }
+            add(status.footerLeft);
+            add(status.footerRight);
+            if (text.size() >= sizeof(s_savedStatus))
+            {
+                s_savedStatusMagic = 0; // too long to keep: closing a menu after a wheel wake shows the fallback text
+                return;
+            }
+            std::memcpy(s_savedStatus, text.c_str(), text.size() + 1);
+            s_savedStatusTime = measured;
+            s_savedStatusMagic = SAVED_STATUS_MAGIC;
+        }
+
+        bool RestoreStatus(Screen::Status &status, time_t &measured)
+        {
+            if (s_savedStatusMagic != SAVED_STATUS_MAGIC)
+                return false;
+            s_savedStatus[sizeof(s_savedStatus) - 1] = '\0';
+            std::vector<std::string> fields;
+            std::string field;
+            for (const char *c = s_savedStatus; *c; c++)
+            {
+                if (*c == SAVED_STATUS_SEP)
+                {
+                    fields.push_back(field);
+                    field.clear();
+                }
+                else
+                    field += *c;
+            }
+            if (fields.size() < 11)
+                return false;
+            size_t i = 0;
+            status.date = fields[i++];
+            status.wifiConnected = fields[i++] == "1";
+            status.badge = fields[i++];
+            status.device = fields[i++];
+            status.battery = std::atoi(fields[i++].c_str());
+            status.bigLabel = fields[i++];
+            status.bigValue = fields[i++];
+            status.bigUnit = fields[i++];
+            size_t tiles = std::strtoul(fields[i++].c_str(), nullptr, 10);
+            if (fields.size() != 11 + 2 * tiles)
+                return false;
+            status.tiles.clear();
+            for (size_t t = 0; t < tiles; t++, i += 2)
+                status.tiles.emplace_back(fields[i], fields[i + 1]);
+            status.footerLeft = fields[i++];
+            status.footerRight = fields[i++];
+            measured = static_cast<time_t>(s_savedStatusTime);
+            return true;
+        }
     } // namespace
 
     void DisplayStatus(Screen::Status status)
     {
+        const time_t now = time(nullptr);
         {
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             s_lastStatus = status;
-            s_lastStatusTime = time(nullptr);
+            s_lastStatusTime = now;
             s_haveStatus = true;
+            SaveStatus(status, now);
         }
-        DrawStatus(status, time(nullptr));
+        DrawStatus(status, now);
+    }
+
+    bool OverviewShown()
+    {
+        std::lock_guard<std::mutex> lock(s_lastStatusMutex);
+        return s_haveStatus;
     }
 
     void RefreshStatus()
@@ -1584,6 +1827,8 @@ namespace GenericESP32Firmware
         {
             std::lock_guard<std::mutex> lock(s_lastStatusMutex);
             haveStatus = s_haveStatus;
+            if (!haveStatus && RestoreStatus(s_lastStatus, s_lastStatusTime))
+                haveStatus = s_haveStatus = true; // the overview from before the deep sleep (wheel wake on USB)
             if (haveStatus)
             {
                 status = s_lastStatus;
@@ -1596,10 +1841,13 @@ namespace GenericESP32Firmware
             return;
         }
 #ifdef M5STACK_COREINK
-        // No overview yet (just paired, first measurement not in): still leave the menu, or "terug" seems to do
-        // nothing.
-        Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
-                                {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
+        // No overview yet: still leave the menu, or "terug" seems to do nothing. "Gekoppeld" only right after pairing.
+        if (s_pairingShown)
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Gekoppeld") : s_shortName,
+                                    {"Gekoppeld.", "De eerste meting verschijnt hier binnen enkele minuten."}, "");
+        else
+            Screen::Instance().DisplayMessage(s_shortName.empty() ? std::string("Overzicht") : s_shortName,
+                                    {"Het overzicht verschijnt bij de volgende meting."}, "");
 #endif // M5STACK_COREINK
     }
 
@@ -1641,6 +1889,8 @@ namespace GenericESP32Firmware
                 lines.push_back("Wifi weg sinds " + clock(s_wifiLostAt));
             if (s_nextWifiAttemptAt > 0)
                 lines.push_back("Nieuwe poging " + clock(s_nextWifiAttemptAt));
+            else if (s_deferUpload && NextUploadMoment() > 0)
+                lines.push_back("Volgende upload " + clock(NextUploadMoment()));
             else if (s_deferUpload)
                 lines.push_back("Wifi uit tot upload");
             else if (s_skipWifiThisRound)
@@ -1728,13 +1978,16 @@ namespace GenericESP32Firmware
 
     namespace
     {
-    /** For "late" on the screen: the measurement interval of the devices with a screen (living room module). */
-    constexpr int64_t MEASUREMENT_INTERVAL_FOR_SCREEN_S = 10 * 60;
+    /** For "late" on the screen: the measurement interval (the shortest task interval). */
+    int64_t MeasurementIntervalForScreen_s()
+    {
+        return static_cast<int64_t>(Scheduler::ShortestInterval());
+    }
 
-    /** The upload interval that applies now: every round on mains, once per few hours on battery. */
+    /** The upload interval that applies now: every round on mains, the upload schedule on battery. */
     int64_t UploadIntervalForScreen_s()
     {
-        return OnMains() ? MEASUREMENT_INTERVAL_FOR_SCREEN_S : UploadPolicy::BATTERY_UPLOAD_INTERVAL_S;
+        return OnMains() ? MeasurementIntervalForScreen_s() : ScheduledUploadInterval_s();
     }
 
     void DrawStatus(Screen::Status status, time_t measured)
@@ -1749,7 +2002,7 @@ namespace GenericESP32Firmware
             time_t last = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
             time_t nowForWifi = time(nullptr);
             bool recentUpload = last > 0 && !UploadPolicy::IsUploadLate(nowForWifi, last, UploadIntervalForScreen_s(),
-                                                                        MEASUREMENT_INTERVAL_FOR_SCREEN_S);
+                                                                        MeasurementIntervalForScreen_s());
             status.wifiConnected = associated || recentUpload;
         }
         // The header shows the date, not a clock: the screen only refreshes with a measurement, so a time of day there
@@ -1758,6 +2011,18 @@ namespace GenericESP32Firmware
         struct tm today;
         LocalTimeForScreen(now, today); // the clock runs in UTC; people read local time
         bool synchronised = today.tm_year + 1900 >= 2024;
+
+#ifdef CONFIG_TWOMES_PRESENCE_DETECTION
+        // Persons: the smartphones that answered in the last Bluetooth scan, as the third tile (design B, 25-11); not
+        // shown before a smartphone is paired. Missing before 4-12-2026: the scan counted them but only uploaded.
+        {
+            const int persons = PresenceDetection::LastOccupancy();
+            const bool hasPersonTile = std::any_of(status.tiles.begin(), status.tiles.end(),
+                                                   [](const auto &tile) { return tile.first == "icon:person"; });
+            if (persons >= 0 && !hasPersonTile && status.tiles.size() < 3)
+                status.tiles.emplace_back("icon:person", std::to_string(persons));
+        }
+#endif // CONFIG_TWOMES_PRESENCE_DETECTION
 
         // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
         // battery is nearly or completely empty (e-ink keeps that image when the device stops).
@@ -1808,7 +2073,7 @@ namespace GenericESP32Firmware
             auto pending = SecureUpload::PersistentStore::GetInstance().Pending();
             time_t lastUpload = SecureUpload::Queue::GetInstance().LastSuccessfulUpload();
             bool late = UploadPolicy::IsUploadLate(now, lastUpload, UploadIntervalForScreen_s(),
-                                                   MEASUREMENT_INTERVAL_FOR_SCREEN_S);
+                                                   MeasurementIntervalForScreen_s());
             if (pending > 0 && late)
             {
                 // Cloud with a stroke: the planned upload did not succeed; measurements wait on the device.

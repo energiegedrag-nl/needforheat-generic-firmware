@@ -151,6 +151,13 @@ namespace PresenceDetection
     void PresenceDetectionTask(void *taskInfo);
 
     /**
+     * The number of smartphones that answered in the last scan, for the person tile on the overview; -1 when no
+     * smartphone is paired or no scan ran yet. Kept in NVS (on battery every round is a power-on), written only when
+     * it changes.
+     */
+    int LastOccupancy();
+
+    /**
      * Return the device name.
      */
     std::string getDevName();

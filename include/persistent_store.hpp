@@ -33,6 +33,9 @@ namespace SecureUpload
 
         size_t Pending();
 
+        /** Share of the buffer in use (0..1; 0 without a buffer), to upload early or to thin (TODO #batch). */
+        double Fill();
+
     private:
         PersistentStore();
         bool m_available = false;
