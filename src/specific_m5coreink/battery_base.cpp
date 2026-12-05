@@ -19,7 +19,7 @@ namespace M5CoreInkSpecific
         namespace
         {
             constexpr const char *TAG = "BatteryBASE";
-            constexpr const char *NVS_NAMESPACE = "twomes_storage";
+            constexpr const char *NVS_NAMESPACE = "nfh_storage";
             constexpr const char *NVS_KEY_STARTS = "bbase_starts";
 
             constexpr uint8_t ADS1115_ADDRESS = 0x48;

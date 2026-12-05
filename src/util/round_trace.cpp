@@ -13,7 +13,7 @@ namespace RoundTrace
     namespace
     {
         constexpr const char *TAG = "RoundTrace";
-        constexpr const char *NVS_NAMESPACE = "twomes_storage";
+        constexpr const char *NVS_NAMESPACE = "nfh_storage";
         constexpr const char *NVS_KEY = "rnd_stage";
         // A little longer than the scheduler's own task timeout (10 min), which names the task that hangs.
         constexpr uint32_t ROUND_WATCHDOG_S = 11 * 60;

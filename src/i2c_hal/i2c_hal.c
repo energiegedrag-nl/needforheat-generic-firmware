@@ -95,9 +95,9 @@ int32_t i2c_hal_write(void *handle, uint8_t address, uint8_t reg, const uint8_t 
     return i2c_master_transmit(dev, data, 1 + size, I2C_HAL_TIMEOUT_MS);
 }
 
-// Compatibility with the twomes sources (SCD41 library). The new driver always ends a write with a stop; sendStop is
+// Compatibility with the older sources (SCD41 library). The new driver always ends a write with a stop; sendStop is
 // kept for the signature (the SCD41 does not need a repeated start).
-esp_err_t twomes_i2c_write(uint8_t address, uint8_t *buffer, uint8_t len, bool sendStop) {
+esp_err_t nfh_i2c_write(uint8_t address, uint8_t *buffer, uint8_t len, bool sendStop) {
     (void)sendStop;
     // A write of 0 bytes is the classic "is anyone at this address" probe; the new driver wants i2c_master_probe().
     if (len == 0)
@@ -108,7 +108,7 @@ esp_err_t twomes_i2c_write(uint8_t address, uint8_t *buffer, uint8_t len, bool s
     return i2c_master_transmit(dev, buffer, len, I2C_HAL_TIMEOUT_MS);
 }
 
-esp_err_t twomes_i2c_read(uint8_t address, uint8_t *buffer, uint8_t len) {
+esp_err_t nfh_i2c_read(uint8_t address, uint8_t *buffer, uint8_t len) {
     i2c_master_dev_handle_t dev = device(address);
     if (dev == NULL)
         return ESP_FAIL;
