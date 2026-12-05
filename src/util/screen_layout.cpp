@@ -321,25 +321,41 @@ void ScreenLayout::Header(const std::string &left, const std::string &right, int
 	// The battery icon sits just left of the right text. When the date, a badge, the icon and the right text (device
 	// label) do not fit together, the right text is left out: it matters least.
 	int x = MARGIN + leftIndent;
+	// The left text may start with "icon:<name> " (the ruler before the measurement time): the icon, drawn in white.
+	const Icons::Icon *leftIcon = nullptr;
+	std::string leftText = left;
+	if (leftText.rfind("icon:", 0) == 0)
+	{
+		size_t space = leftText.find(' ');
+		std::string name = leftText.substr(5, space == std::string::npos ? std::string::npos : space - 5);
+		leftIcon = Icons::Find(name.c_str());
+		leftText = space == std::string::npos ? std::string() : leftText.substr(space + 1);
+	}
+	const int leftIconW = leftIcon != nullptr ? leftIcon->width + 3 : 0;
 	int rightTextW = right.empty() ? 0 : std::min<int>(m_canvas.textWidth(right.c_str()), W / 2);
 	int iconNeeds = battery >= 0 ? ICON_W + GAP / 2 : 0;
 	bool showRight = !right.empty();
 	if (showRight && (battery >= 0 || !badge.empty()))
 	{
-		int leftW = left.empty() ? 0 : m_canvas.textWidth(left.c_str()) + GAP;
+		int leftW = leftIconW + (leftText.empty() ? 0 : m_canvas.textWidth(leftText.c_str()) + GAP);
 		int badgeW = badge.empty() ? 0 : m_canvas.textWidth(badge.c_str()) + 10 + GAP;
 		showRight = x + leftW + badgeW + iconNeeds + rightTextW <= W - MARGIN;
 	}
 	int rightNeeds = (showRight ? rightTextW + GAP : 0) + iconNeeds;
 	if (battery >= 0)
 		BatteryIcon(W - MARGIN - (showRight ? rightTextW + GAP / 2 : 0) - ICON_W, battery);
-	if (!left.empty())
+	if (leftIcon != nullptr)
+	{
+		m_canvas.drawBitmap(x, (HEADER_H - leftIcon->height) / 2, leftIcon->bits, leftIcon->width, leftIcon->height, WHITE);
+		x += leftIconW;
+	}
+	if (!leftText.empty())
 	{
 		// DrawLabel, not drawString: titles like "CO₂ kalibreren" have subscript digits the font lacks (they were
 		// missing in the header). It draws in the current text colour (white here).
 		int maxLeft = W - MARGIN - x - rightNeeds;
-		DrawLabel(left, x, HEADER_BASE, maxLeft);
-		x += std::min(LabelWidth(left), maxLeft) + GAP;
+		DrawLabel(leftText, x, HEADER_BASE, maxLeft);
+		x += std::min(LabelWidth(leftText), maxLeft) + GAP;
 	}
 	if (!badge.empty())
 	{

@@ -124,6 +124,14 @@ int main()
 	Check(LocalTime::MeasuredNl(day, false) == "3 dec 14:10", "measured without weekday");
 	LocalTime::Local(Utc(2026, 12, 3, 23, 5), fixed, day);
 	Check(LocalTime::MeasuredNl(day) == "vr 4 dec 00:05", "measured after midnight local");
+	// Header with the ruler icon: weekday and time within 6 days (today too), else date and time.
+	LocalTime::Local(Utc(2026, 12, 3, 22, 40), fixed, day); // do 3 dec 23:40
+	LocalTime::Local(Utc(2026, 12, 3, 23, 0), fixed, now);	// vr 4 dec 00:00
+	Check(LocalTime::MeasuredShortNl(day, now, true) == "do 23:40", "measured yesterday: " + LocalTime::MeasuredShortNl(day, now, true));
+	Check(LocalTime::MeasuredShortNl(now, now, true) == "vr 00:00", "measured today: weekday too");
+	LocalTime::Local(Utc(2026, 12, 10, 9, 0), fixed, now); // do 10 dec
+	Check(LocalTime::MeasuredShortNl(day, now, true) == "3 dec 23:40", "a week ago: the date");
+	Check(LocalTime::MeasuredShortNl(day, now, false) == "3 dec 23:40", "today unknown: the date");
 
 	// Upload at the clock times of the upload schedule on battery (TODO #batch). Winter: local = UTC + 1 h.
 	{

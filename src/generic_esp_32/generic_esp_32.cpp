@@ -2153,7 +2153,8 @@ namespace GenericESP32Firmware
             struct tm measuredLocal = today;
             if (measured > 0)
                 LocalTimeForScreen(measured, measuredLocal);
-            status.date = LocalTime::MeasuredNl(measuredLocal, status.badge.empty()); // with a badge: no weekday
+            // Ruler: "measured" (the header's time is the measurement's, the footer's cloud the upload's).
+            status.date = "icon:measured " + LocalTime::MeasuredShortNl(measuredLocal, today, synchronised);
         }
         std::string batteryWarning = haveBattery ? BatteryMonitor::FooterText(battery) : "";
         if (status.footerLeft.empty() && !batteryWarning.empty())
@@ -2178,7 +2179,7 @@ namespace GenericESP32Firmware
                 // Measurements wait as planned (on battery: one upload per few hours): when the last upload was.
                 struct tm local;
                 LocalTimeForScreen(lastUpload, local);
-                status.footerLeft = "icon:uploaded verstuurd " + LocalTime::SentNl(local, today, synchronised);
+                status.footerLeft = "icon:uploaded " + LocalTime::SentNl(local, today, synchronised);
             }
             else
                 status.footerLeft = "icon:uploaded verstuurd"; // everything is on the server
