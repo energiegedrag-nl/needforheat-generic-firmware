@@ -62,7 +62,7 @@ namespace RoundTrace
             ArmWatchdog(ROUND_WATCHDOG_S);
         else if (stage == PoweringOff)
             ArmWatchdog(POWER_OFF_WATCHDOG_S);
-        else if (stage == RoundEnded || stage == ExternalPower)
+        else if (stage == RoundEnded || stage == ExternalPower || stage == SwitchedOff)
             StopWatchdog();
         if (stage == s_current)
             return;
@@ -96,6 +96,6 @@ namespace RoundTrace
     bool PreviousEndedEarly()
     {
         return s_previous != None && s_previous != RoundEnded && s_previous != PoweringOff &&
-               s_previous != ExternalPower;
+               s_previous != ExternalPower && s_previous != SwitchedOff;
     }
 } // namespace RoundTrace
