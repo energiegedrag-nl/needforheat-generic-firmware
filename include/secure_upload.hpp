@@ -13,7 +13,7 @@ namespace SecureUpload
      * A queue that holds measurement data.
      *
      * Use Queue::AddMeasurement(measurement) to add a measurement to the queue.
-     * Use Queue::Upload() to upload the queue's contents to the server server.
+     * Use Queue::Upload() to upload the queue's contents to the server.
      */
     class Queue
     {
