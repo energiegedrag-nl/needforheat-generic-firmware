@@ -240,6 +240,55 @@ namespace
 			 { l.DrawMessage("Batterij leeg",
 							 {"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
 							 ""); }},
+			// Upload every few hours on battery (TODO #batch, design B): date and time of the measurement in the
+			// header, upload status in the footer.
+			{"27-batch-waiting", [](ScreenLayout &l)
+			 {
+				 ScreenLayout::Status s;
+				 s.date = "do 3 dec 23:40";
+				 s.battery = 4;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "612";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "20,5°C"}, {"icon:humidity", "48%"}};
+				 s.footerLeft = "icon:uploaded verstuurd 22:00"; // measurements wait as planned
+				 l.DrawStatus(s);
+			 }},
+			{"28-batch-all-sent-test", [](ScreenLayout &l)
+			 {
+				 ScreenLayout::Status s;
+				 s.date = "3 dec 23:40"; // with the badge: no weekday
+				 s.badge = "T";
+				 s.battery = 3;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "1850";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "20,5°C"}, {"icon:humidity", "48%"}};
+				 s.footerLeft = "icon:uploaded verstuurd"; // nothing waits
+				 l.DrawStatus(s);
+			 }},
+			{"29-batch-late", [](ScreenLayout &l)
+			 {
+				 ScreenLayout::Status s;
+				 s.date = "vr 4 dec 01:30";
+				 s.wifiConnected = false;
+				 s.battery = 2;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "540";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "19,0°C"}, {"icon:humidity", "51%"}};
+				 s.footerLeft = "icon:not_uploaded 128 metingen"; // no upload for longer than 3 h + 10 min
+				 l.DrawStatus(s);
+			 }},
+			{"30-batch-p1-supply", [](ScreenLayout &l)
+			 {
+				 // The upload status has priority over the power source on the right.
+				 ScreenLayout::Status s = P1Base("icon:power", "0,42", "kW", {{"DSMR", "5.0"}, {"lezer", "aan"}, {"icon:charging", "uit"}}, "accu");
+				 s.date = "3 dec 23:40";
+				 s.badge = "T";
+				 s.footerLeft = "icon:uploaded verstuurd 22:00";
+				 l.DrawStatus(s);
+			 }},
 		};
 		return samples;
 	}

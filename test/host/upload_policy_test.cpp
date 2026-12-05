@@ -118,6 +118,47 @@ int main()
 	Check(LocalTime::SentNl(sent, now, false) == "11 nov", "today unknown");
 	Check(LocalTime::SentNl(sent, now, true).size() <= 16, "footer length");
 
+	// Header: date and time of the measurement shown.
+	LocalTime::Local(Utc(2026, 12, 3, 13, 10), fixed, day);
+	Check(LocalTime::MeasuredNl(day) == "do 3 dec 14:10", "measured: " + LocalTime::MeasuredNl(day));
+	Check(LocalTime::MeasuredNl(day, false) == "3 dec 14:10", "measured without weekday");
+	LocalTime::Local(Utc(2026, 12, 3, 23, 5), fixed, day);
+	Check(LocalTime::MeasuredNl(day) == "vr 4 dec 00:05", "measured after midnight local");
+
+	// Upload every few hours on battery (TODO #batch).
+	using UploadPolicy::IsUploadDue;
+	using UploadPolicy::IsUploadLate;
+	const int64_t t0 = Utc(2026, 12, 3, 22, 0) + 30; // upload done 30 s into the 22:00 round
+	const int64_t interval = UploadPolicy::BATTERY_UPLOAD_INTERVAL_S;
+	Check(interval == 3 * 3600, "default interval 3 h");
+	Check(IsUploadDue(t0, 0, 5, true), "due: never uploaded");
+	Check(IsUploadDue(t0, t0, 5, false), "due: clock not synced");
+	Check(IsUploadDue(t0 - 600, t0, 5, true), "due: clock went back");
+	Check(!IsUploadDue(t0 + 570, t0, 5, true), "not due: next round");
+	Check(!IsUploadDue(t0 + 3 * 3600 - 630, t0, 100, true), "not due: round before the interval");
+	Check(IsUploadDue(t0 + 3 * 3600 - 30, t0, 100, true), "due: the round 3 h later (upload ended late in its round)");
+	Check(IsUploadDue(t0 + 600, t0, UploadPolicy::PENDING_UPLOAD_LIMIT, true), "due: many waiting");
+	// Every round of a day: exactly 8 uploads (one per 3 h), on the round 3 h after the previous one.
+	{
+		int64_t last = t0;
+		int uploads = 0;
+		for (int round = 1; round <= 144; round++)
+		{
+			int64_t start = Utc(2026, 12, 3, 22, 0) + round * 600;
+			if (IsUploadDue(start, last, 10, true))
+			{
+				Check((start - last + 30) % (3 * 3600) == 0, "upload exactly 3 h after the previous one");
+				last = start + 30;
+				uploads++;
+			}
+		}
+		Check(uploads == 8, "8 uploads a day, got " + std::to_string(uploads));
+	}
+	Check(!IsUploadLate(t0 + 3 * 3600 - 30, t0, interval, 600), "not late: waiting as planned");
+	Check(!IsUploadLate(t0 + 3 * 3600 + 570, t0, interval, 600), "not late: the upload round failed once");
+	Check(IsUploadLate(t0 + 3 * 3600 + 1200, t0, interval, 600), "late: 20 min after the planned upload");
+	Check(IsUploadLate(t0, 0, interval, 600), "late: never uploaded");
+
 	if (failures)
 	{
 		std::printf("%d failure(s)\n", failures);

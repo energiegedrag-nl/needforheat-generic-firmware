@@ -86,6 +86,12 @@ namespace GenericESP32Firmware
     void RequestWifiAttempt();
 
     /**
+     * True in a round on battery between upload moments (TODO #batch): no Wi-Fi, no upload; the measurements wait in
+     * the persistent buffer. RequestWifiAttempt ("Nu meten") ends it.
+     */
+    bool UploadDeferred();
+
+    /**
      * Blink an LED on the device.
      *
      * @param gpioNum GPIO number where LED is connected.

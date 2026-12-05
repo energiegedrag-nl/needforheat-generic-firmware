@@ -51,4 +51,47 @@ namespace UploadPolicy
 			delay *= 2;
 		return delay < 30 * 60 ? delay : 30 * 60;
 	}
+	/**
+	 * On battery the device uploads once per this interval instead of every round (TODO #batch): Wi-Fi costs most of
+	 * the energy of a round. It keeps measuring every round; the measurements wait in the persistent buffer. On mains
+	 * it uploads every round. A build flag sets it per device type until the server supplies it.
+	 */
+#ifndef NFH_BATTERY_UPLOAD_INTERVAL_S
+#define NFH_BATTERY_UPLOAD_INTERVAL_S (3 * 60 * 60)
+#endif
+	constexpr int64_t BATTERY_UPLOAD_INTERVAL_S = NFH_BATTERY_UPLOAD_INTERVAL_S;
+
+	/**
+	 * Rounds start on the minute grid but the upload ends later in its round: without this margin the round exactly
+	 * one interval later would just miss it and the upload would come one round late each time.
+	 */
+	constexpr int64_t UPLOAD_MARGIN_S = 5 * 60;
+
+	/** Upload anyway when this many measurements wait (about 18 rounds of a living room module are ~100). */
+	constexpr uint32_t PENDING_UPLOAD_LIMIT = 600;
+
+	/**
+	 * Whether a round on battery uploads. Always when the clock or the last upload is unknown (just flashed or
+	 * provisioned), when the clock went back, or when many measurements wait; else once per interval.
+	 */
+	inline bool IsUploadDue(int64_t now, int64_t lastUpload, uint32_t pending, bool clockSynced)
+	{
+		if (!clockSynced || lastUpload <= 0 || now < lastUpload)
+			return true;
+		if (pending >= PENDING_UPLOAD_LIMIT)
+			return true;
+		return now - lastUpload >= BATTERY_UPLOAD_INTERVAL_S - UPLOAD_MARGIN_S;
+	}
+
+	/**
+	 * Whether waiting measurements mean trouble (screen: struck-out cloud with the count) rather than the plan
+	 * (screen: last upload time): no successful upload for longer than the upload interval plus one measurement
+	 * interval (and the margin). Without any upload yet: late as soon as something waits.
+	 */
+	inline bool IsUploadLate(int64_t now, int64_t lastUpload, int64_t uploadInterval_s, int64_t measurementInterval_s)
+	{
+		if (lastUpload <= 0 || now < lastUpload)
+			return true;
+		return now - lastUpload > uploadInterval_s + measurementInterval_s + UPLOAD_MARGIN_S;
+	}
 } // namespace UploadPolicy

@@ -10,6 +10,8 @@
  * Press the dial on the overview: a menu with Smartphones (with presence detection), Status, Batterij, Nu meten,
  * Scherm verversen, Info, items of the device firmware, Wifi opnieuw, Herstarten and terug. Up and down move, a
  * press chooses; Wifi opnieuw and Herstarten ask for confirmation. Two minutes without the dial: back to the overview.
+ * On battery the module does not switch off while the dial is in use: it waits until 30 s after the last turn or
+ * press, then shows the overview and switches off.
  *
  * Without a working screen: hold the dial pressed for 10 s to restart (a full screen refresh follows); the button on
  * top held for 10 s still resets Wi-Fi.
@@ -55,4 +57,10 @@ namespace DeviceMenu
 
     /** True while the menu (or one of its submenus) is open. */
     bool IsOpen();
+
+    /**
+     * Seconds since the last turn or press of the dial (INT_MAX when never since the start). On battery the CoreInk
+     * stays on until a while after it, then closes the menu and switches off.
+     */
+    int SecondsSinceInput();
 } // namespace DeviceMenu
