@@ -50,7 +50,7 @@ This software was created by:
 * Nick van Ravenzwaaij · [@n-vr](https://github.com/n-vr)
 
 Product owners:
-* Henri ter Hofte · [@henriterhofte](https://github.com/henriterhofte) · Twitter [@HeNRGi](https://twitter.com/HeNRGi)
+* Henri ter Hofte · [@henriterhofte](https://github.com/henriterhofte) · Bluesky [@henrgi.terhofte.net](https://bsky.app/profile/henrgi.terhofte.net)
 
 We use and gratefully acknowlegde the efforts of the makers of the following source code and libraries:
 * [ESP-IDF](https://github.com/espressif/esp-idf), by Espressif Systems, licensed under [Apache License 2.0](https://github.com/espressif/esp-idf/blob/9d34a1cd42f6f63b3c699c3fe8ec7216dd56f36a/LICENSE)
