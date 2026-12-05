@@ -7,7 +7,8 @@
 //  3. while on battery, the measured drop in charge over hours corrects that model (a factor kept in NVS);
 //  4. remaining hours = usable energy left / (expected use per hour x factor), with warning levels and hysteresis.
 // Header-only and without ESP-IDF, so the host tests can run it (test/host/battery_monitor_test.cpp).
-// With a BatteryBASE (fuel gauge) this can be replaced by measured values; see TODO.md (batterybase).
+// With a BatteryBASE, the energy its cells can still put into the LiPo (include/util/battery_base_cells.hpp) is
+// added to the hours left (extra_J in Update), so the warnings come when LiPo and cells together run low.
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,7 @@ namespace BatteryMonitor
 		double soc = -1; // 0..1; -1: unknown
 		bool usb = false;
 		double hours = -1; // estimated hours left on battery; -1: unknown or on USB
+		double extraHours = -1; // part of hours from a BatteryBASE's cells; -1: none
 		Level level = Level::Unknown;
 		int bars = -1; // 0..4 for the icon; -1: no icon
 	};
@@ -117,9 +119,9 @@ namespace BatteryMonitor
 	}
 
 	/** Hours left on battery at this state of charge. */
-	inline double HoursLeft(double soc, const Model &model, double factor)
+	inline double HoursLeft(double soc, const Model &model, double factor, double extra_J = 0)
 	{
-		double energy = std::max(0.0, soc - model.emptySoc) * model.capacity_J * model.usable;
+		double energy = std::max(0.0, soc - model.emptySoc) * model.capacity_J * model.usable + std::max(0.0, extra_J);
 		double perHour = model.perHour_J * std::max(MIN_FACTOR, factor);
 		return perHour > 0 ? energy / perHour : -1;
 	}
@@ -179,9 +181,10 @@ namespace BatteryMonitor
 	 * externalPower: the device knows it is powered or charged from outside: it tried to switch itself off and is still
 	 * running (USB holds the power switch on, also below 4.15 V: a laptop on 1-12-2026 read 3.98 to 4.11 V), or a
 	 * BatteryBASE is charging the cell. It wins over knownOnBattery: USB plugged in after an alarm start.
+	 * extra_J: energy a BatteryBASE can still put into the cell (negative: no BatteryBASE); it adds to the hours left.
 	 */
 	inline Reading Update(State &state, double voltage, int64_t now, const Model &model, bool &dirty,
-						  bool knownOnBattery = false, bool externalPower = false)
+						  bool knownOnBattery = false, bool externalPower = false, double extra_J = -1)
 	{
 		dirty = false;
 		Reading r;
@@ -222,7 +225,9 @@ namespace BatteryMonitor
 				state.sampleSoc = r.soc;
 				dirty = true;
 			}
-			r.hours = HoursLeft(r.soc, model, state.factor);
+			r.hours = HoursLeft(r.soc, model, state.factor, extra_J);
+			if (extra_J >= 0)
+				r.extraHours = HoursLeft(model.emptySoc, model, state.factor, extra_J);
 			r.level = LevelFor(r.hours, r.soc, model, state.level);
 		}
 
@@ -249,15 +254,19 @@ namespace BatteryMonitor
 		return "<2 u";
 	}
 
-	/** Footer text for a warning (at most 16 characters); empty when there is nothing to say. */
+	/**
+	 * Footer text for a warning (at most 16 characters); empty when there is nothing to say. With a BatteryBASE
+	 * (extraHours >= 0) a warning means its cells are (nearly) empty too: new AAA cells help, as does USB.
+	 */
 	inline std::string FooterText(const Reading &r)
 	{
+		bool cells = r.extraHours >= 0;
 		switch (r.level)
 		{
 		case Level::Day:
-			return "opladen: " + HoursText(r.hours);
+			return (cells ? "AAA: nog " : "opladen: ") + HoursText(r.hours);
 		case Level::Today:
-			return "laad nu op: " + HoursText(r.hours);
+			return (cells ? "vervang AAA " : "laad nu op: ") + HoursText(r.hours);
 		default:
 			return "";
 		}

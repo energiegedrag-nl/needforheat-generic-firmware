@@ -108,17 +108,19 @@ namespace M5CoreInkSpecific
 
             const BatteryMonitor::Level before = s_state.level;
             time_t now = time(nullptr);
+            // A BatteryBASE's cells will refill the LiPo: their energy adds to the hours left (-1: none).
+            const double cells_J = BatteryBaseDriver::CellsLeft_J();
             bool dirty = false;
             if (now < 1704067200) // before 2024: the clock is not set yet, so do not learn (or store) anything
             {
                 BatteryMonitor::State copy = s_state;
                 s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty, s_knownOnBattery,
-                                                   s_externalPower || s_bbaseCharging);
+                                                   s_externalPower || s_bbaseCharging, cells_J);
                 dirty = false;
             }
             else
                 s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty, s_knownOnBattery,
-                                                   s_externalPower || s_bbaseCharging);
+                                                   s_externalPower || s_bbaseCharging, cells_J);
             s_haveReading = true;
             if (s_reading.level == BatteryMonitor::Level::Critical && before != BatteryMonitor::Level::Critical &&
                 before != BatteryMonitor::Level::Empty)
