@@ -67,6 +67,7 @@ nav:
     - Releasing: releasing/releasing.md
     - Securing the bootloader: releasing/secure-boot-bootloader.md
     - Securing firmware: releasing/secure-boot-firmware.md
+    - "Plan: upgrade to ESP-IDF 5.5": esp-idf-upgrade.md
   - Deploying:
     - Prerequisites: deploying/prerequisites.md
     - Preparing devices: deploying/device-preparation.md
