@@ -83,6 +83,8 @@ The current line is v3.4 (branch `release/v3`, latest release v3.4.0), used by t
 
 **To-Do:** see [TODO.md](TODO.md).
 
+**Possible improvements, contributions welcome:** see [TODO.md § Ideas](TODO.md#ideas-contributions-welcome).
+
 ## Status
 Project is: in-progress
 
