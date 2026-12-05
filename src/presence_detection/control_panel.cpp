@@ -1,10 +1,10 @@
 #include <control_panel.hpp>
+#include <device_menu.hpp>
 #include <mac_address.hpp>
 
 #include <cstdlib>
 #include <vector>
 #include <set>
-#include <regex>
 #include <string>
 
 #include <esp_log.h>
@@ -30,13 +30,14 @@
 #include <util/buttons.hpp>
 #include <util/screen.hpp>
 #include <util/timer.hpp>
+#include <generic_esp_32.hpp>
 #include <driver/gpio.h>
 
 #define LEFT_INPUT_PIN 37
 #define PRESS_INPUT_PIN 38
 #define RIGHT_INPUT_PIN 39
 
-constexpr const char *NVS_NAMESPACE = "NFH_storage";
+constexpr const char *NVS_NAMESPACE = "nfh_storage";
 constexpr const char *TAG = "MAC Address";
 
 constexpr const uint64_t EXIT_TIMEOUT_S = Timer::Timeout::MINUTE * 2;
@@ -52,7 +53,7 @@ namespace ControlPanel
 
     static EventGroupHandle_t s_events = xEventGroupCreate();
 
-    Screen sc;
+    // Screen::Instance() on use, not in a global: see generic_esp_32.cpp (no screen init before the scheduler runs).
     Menu menuState;
 
     static PresenceDetection::UseBluetooth *useBluetoothPtr = nullptr;
@@ -73,7 +74,7 @@ namespace ControlPanel
 
         // Add "terug" to the end of the OnboardedLines vector
         onboardedLines.push_back("terug");
-        sc.DrawMenu(onboardedLines, position);
+        Screen::Instance().DrawMenu(onboardedLines, position);
     }
 
     void CreateOnboardedSmartphone()
@@ -92,7 +93,7 @@ namespace ControlPanel
         // Add "terug" to the end of the OnboardedLines vector
 
         createOnboardedSmartphoneScreenLines.push_back("terug");
-        sc.DrawMenu(createOnboardedSmartphoneScreenLines, 5);
+        Screen::Instance().DrawMenu(createOnboardedSmartphoneScreenLines, 5);
     }
 
 
@@ -105,22 +106,43 @@ namespace ControlPanel
             "Nee",
             "terug"
         };
-        sc.DrawMenu(infoScreenLines, highlightedLine);
+        Screen::Instance().DrawMenu(infoScreenLines, highlightedLine);
     }
 
 
-    void ExitControlPanel()
+    /** Leave the smartphones list: release Bluetooth (doing this after the e-ink update seems more stable). */
+    void ResetState()
     {
-        // Show information about what this device does on the screen.
-        sc.DisplayInfoQR();
         menuState = Menu::idle;
-
-        // Release bluetooth (doing this after e-ink update screen seems more stable)
         if (useBluetoothPtr != nullptr)
         {
             delete useBluetoothPtr;
             useBluetoothPtr = nullptr;
         }
+    }
+
+    /** Time-out (2 min without the dial): back to the overview. */
+    void ExitControlPanel()
+    {
+#ifdef M5STACK_COREINK
+        // Part of the device menu: the menu closes (and calls ResetState through Submenu::close).
+        ResetState();
+        DeviceMenu::Close();
+#else
+        Screen::Instance().DisplayInfoQR();
+        ResetState();
+#endif
+    }
+
+    /** "terug" at the top of the smartphones list: back to the device menu. */
+    void LeaveToDeviceMenu()
+    {
+        ResetState();
+#ifdef M5STACK_COREINK
+        DeviceMenu::SubmenuDone();
+#else
+        Screen::Instance().DisplayInfoQR();
+#endif
     }
 
     void ExitOnboardingScreen()
@@ -215,7 +237,7 @@ namespace ControlPanel
                 {
                     if (highlightedLine == (getSmartphones().size() + 2)) {
                         s_timer.Stop();
-                        ExitControlPanel();
+                        LeaveToDeviceMenu();
                     } else {
                         menuState = Menu::delete_onboarded;
                         smartphoneIndex = highlightedLine - 2;// phone
@@ -238,9 +260,10 @@ namespace ControlPanel
                         delete useBluetoothPtr;
                         useBluetoothPtr = nullptr;
                     }
-
-                    break;
                 }
+                // Only "terug" is on this screen: up/down change nothing (they fell through into the delete menu,
+                // with a phone index from an earlier visit).
+                break;
             case Menu::delete_onboarded:
                 if (button == ButtonActions::up)
                 {
@@ -311,37 +334,53 @@ namespace ControlPanel
 
     void initialzeButtons()
     {
+#ifdef M5STACK_COREINK
+        // The device menu owns the dial (GPIO 37, 38, 39) and forwards it while "Smartphones" is open.
+        DeviceMenu::SetSubmenu({"Smartphones",
+                                []
+                                {
+                                    if (menuState == Menu::idle)
+                                        press(); // idle + any button opens the list
+                                },
+                                up, press, down,
+                                []
+                                {
+                                    s_timer.Stop();
+                                    ResetState();
+                                }});
+#else
         // Configure GPIO for calibration button.
         gpio_config_t leftButton = {};
         leftButton.intr_type = GPIO_INTR_NEGEDGE;
         leftButton.mode = GPIO_MODE_INPUT;
-        leftButton.pin_bit_mask = GPIO_SEL_37;
+        leftButton.pin_bit_mask = (1ULL << GPIO_NUM_37);
         leftButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        leftButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        leftButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         auto err = gpio_config(&leftButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'up'");
 
         gpio_config_t pressButton = {};
         pressButton.intr_type = GPIO_INTR_NEGEDGE;
         pressButton.mode = GPIO_MODE_INPUT;
-        pressButton.pin_bit_mask = GPIO_SEL_38;
+        pressButton.pin_bit_mask = (1ULL << GPIO_NUM_38);
         pressButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        pressButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        pressButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         err = gpio_config(&pressButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'press'");
 
         gpio_config_t rightButton = {};
         rightButton.intr_type = GPIO_INTR_NEGEDGE;
         rightButton.mode = GPIO_MODE_INPUT;
-        rightButton.pin_bit_mask = GPIO_SEL_39;
+        rightButton.pin_bit_mask = (1ULL << GPIO_NUM_39);
         rightButton.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        rightButton.pull_up_en = GPIO_PULLUP_ENABLE;
+        rightButton.pull_up_en = GPIO_PULLUP_DISABLE; // GPIO 34-39 are input-only (no internal pull-up); the CoreInk has external ones
         err = gpio_config(&rightButton);
         Error::CheckAppendName(err, "ControlPanel", "An error occured when configuring GPIO for rocker button 'down'");
 
         Buttons::ButtonPressHandler::AddButton(GPIO_NUM_38, "Press", 0, press, nullptr);
         Buttons::ButtonPressHandler::AddButton(GPIO_NUM_39, "Down", 0, down, nullptr);
         Buttons::ButtonPressHandler::AddButton(GPIO_NUM_37, "Up", 0, up, nullptr);
+#endif // M5STACK_COREINK
 
         auto success = xTaskCreatePinnedToCore(MenuTask,
                                                "MenuTask",

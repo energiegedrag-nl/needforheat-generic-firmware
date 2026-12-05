@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ctime>
+
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
@@ -11,7 +13,7 @@ namespace SecureUpload
      * A queue that holds measurement data.
      *
      * Use Queue::AddMeasurement(measurement) to add a measurement to the queue.
-     * Use Queue::Upload() to upload the queue's contents to the server server.
+     * Use Queue::Upload() to upload the queue's contents to the server.
      */
     class Queue
     {
@@ -36,11 +38,23 @@ namespace SecureUpload
          */
         void Upload();
 
+        /** Time of the last successful upload in this boot (0: none yet), e.g. for the screen. */
+        time_t LastSuccessfulUpload() const;
+
+        /** HTTP status of the last upload attempt in this boot (0: none yet; negative: no connection). */
+        int LastStatusCode() const;
+
     private:
         /**
          * Create a new queue.
          */
         Queue();
+
+        /** Upload from the persistent buffer on flash (if the device has one), in batches. */
+        void UploadPersistent();
+
+        /** Upload what is buffered in RAM. */
+        void UploadMemory();
 
         /**
          * Queue of measurements to upload.

@@ -103,6 +103,24 @@ namespace NVS
      *
      * @returns ESP error.
      */
+    /**
+     * int (ESP-IDF 5+: int32_t is long, so int needs its own overloads). Stored as int32_t, the same NVS type as
+     * before, so values written by older firmware stay readable.
+     */
+    inline esp_err_t Set(const char *ns, const char *key, int val)
+    {
+        return Set(ns, key, static_cast<int32_t>(val));
+    }
+
+    inline esp_err_t Get(const char *ns, const char *key, int &outVal)
+    {
+        int32_t value = 0;
+        auto err = Get(ns, key, value);
+        if (err == ESP_OK)
+            outVal = static_cast<int>(value);
+        return err;
+    }
+
     template <typename T>
     esp_err_t GetOrInit(const char *ns, const char *key, T &outVal)
     {

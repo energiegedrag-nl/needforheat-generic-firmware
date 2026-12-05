@@ -1,10 +1,15 @@
 #pragma once
 
 #include <string>
+#include <vector>
+#include <util/local_time.hpp>
 
 #include <driver/gpio.h>
 
 #include <util/http_util.hpp>
+#ifdef M5STACK_COREINK
+#include <util/screen.hpp>
+#endif
 
 // API path prefix of the NeedForHeat server. Default "/v3", the current server API.
 // Servers that still publish the device endpoints under /v2 can be reached with:
@@ -15,6 +20,8 @@
 constexpr const char *ENDPOINT_VARIABLE_UPLOAD = CONFIG_NFH_API_PREFIX "/upload";
 constexpr const char *ENDPOINT_FIXED_INTERVAL_UPLOAD = CONFIG_NFH_API_PREFIX "/device/measurements/fixed-interval"; // Deprecated.
 constexpr const char *ENDPOINT_DEVICE_ACTIVATION = CONFIG_NFH_API_PREFIX "/device/activate";
+// The campaign's information page for the "Info" QR code (server: POST /device/info with the device token).
+constexpr const char *ENDPOINT_DEVICE_INFO = CONFIG_NFH_API_PREFIX "/device/info";
 
 namespace GenericESP32Firmware
 {
@@ -22,11 +29,22 @@ namespace GenericESP32Firmware
      * Initialize generic ESP32 firmware.
      *
      * The firmware enables provisioning with the 'warmtewachter' app
-     * and sending measurement data to the needforheat server API.
+     * and sending measurement data to the NeedForHeat server API.
      *
      * @param deviceTypeName Name of a valid device type.
      */
     void Initialize(const std::string &deviceTypeName);
+
+    /**
+     * Short name of the device for people, e.g. "Woonkamer" or "P1-lezer": at most about 9 characters, shown in the
+     * header of the provisioning screen next to the firmware version (a box can hold several CoreInks, each for its
+     * own sensor or BASE). The same short name as in needforheat-manuals (devices/<type>/short_names.json). Dutch, the
+     * default language of campaigns: before activation the device does not know its campaign. Call before Initialize.
+     */
+    void SetShortName(const std::string &shortName);
+
+    /** Deprecated: use SetShortName. */
+    inline void SetDisplayName(const std::string &displayName) { SetShortName(displayName); }
 
     /**
      * Get the device's service name; prefixe and last 3 octets of Wi-Fi MAC-address.
@@ -58,6 +76,42 @@ namespace GenericESP32Firmware
     void ResetWireless();
 
     /**
+     * Make sure Wi-Fi is connected before an upload: when it is not, try to connect again (a fresh round of retries)
+     * and wait up to maxWaitMs. Returns whether it is connected. Without this a device that stays on (USB power)
+     * gave up after 10 quick retries when its network went away, and never connected again until a restart (21-11).
+     */
+    bool EnsureWifi(int maxWaitMs = 20 * 1000);
+
+    /** "Nu meten" in the device menu: try Wi-Fi in this round even when the battery backoff would skip it. */
+    void RequestWifiAttempt();
+
+    /**
+     * True in a round on battery between upload moments (TODO #batch): no Wi-Fi, no upload; the measurements wait in
+     * the persistent buffer. RequestWifiAttempt ("Nu meten") ends it.
+     */
+    bool UploadDeferred();
+
+    /**
+     * Run condition of the upload task (Scheduler::SetRunCondition). On mains every round. On battery at the clock
+     * times of the upload schedule (UploadPolicy), plus: a start by hand, a firmware version the server has not heard
+     * of, a buffer half full; after a failed upload a retry after 1, 2, 4, 8 ... rounds, at most up to the next upload
+     * moment.
+     */
+    bool UploadDueThisRound(time_t roundTime);
+
+    /** The upload task tried to upload: keep the result for the retry backoff (NVS). */
+    void RecordUploadAttempt(bool success);
+
+    /** True after a failed upload until the next successful one. */
+    bool UploadsFailing();
+
+    /** The upload interval on battery (TODO #batch), checked against the measurement interval. */
+    int64_t ScheduledUploadInterval_s();
+
+    /** When the next upload is planned on battery (0: every round, or the clock is not known), for the screen. */
+    time_t NextUploadMoment();
+
+    /**
      * Blink an LED on the device.
      *
      * @param gpioNum GPIO number where LED is connected.
@@ -66,7 +120,57 @@ namespace GenericESP32Firmware
     void BlinkLED(gpio_num_t gpioNum, int amount);
 
     /**
-     * Send an HTTPS POST request to the server API.
+     * Host name of the server this device uploads to: the one chosen during provisioning (if allowed),
+     * else the one built into the firmware.
+     */
+    std::string GetServerHostname();
+
+    /**
+     * Local time offset for what the screen shows, as the server sent it with the last upload. Stored in NVS only
+     * when it changed. Until the first one arrives, the built-in Dutch rule applies (LocalTime).
+     */
+    void SetDisplayOffset(const LocalTime::ServerOffset &offset);
+
+#ifdef M5STACK_COREINK
+    /**
+     * Show the overview screen on the e-ink display (see Screen::Status), e.g. after each measurement.
+     * Fills in what the generic firmware knows: Wi-Fi state, the date, a TEST badge for a test server and,
+     * when footerLeft is empty, the time of the last upload or the number of measurements not sent yet.
+     */
+    void DisplayStatus(Screen::Status status);
+
+    /** A message screen (title, wrapped paragraphs, footer), e.g. for progress of a device action. */
+    void DisplayMessage(const std::string &title, const std::vector<std::string> &paragraphs, const std::string &footer);
+
+    /**
+     * A deliberate action that is only possible **before provisioning**, e.g. calibrating a sensor outdoors.
+     * On the provisioning screen: hold the dial pressed for 5 s (GPIO 38), read the question, and turn the dial down
+     * (GPIO 39) within 30 s to confirm. A hint to unplug on (apparent) USB power (the action is meant for battery power, e.g. in a box
+     * outdoors, not at a computer). During the action the provisioning power-off timeout is paused; afterwards the
+     * provisioning screen returns. run() is called in its own task and may take long (it shows its own progress with
+     * DisplayMessage). Not shown on the screen: participants receive provisioned devices and cannot reach it.
+     * Call before Initialize.
+     */
+    void SetPreProvisioningAction(const std::string &title, const std::string &question, void (*run)());
+
+    /** Draw the last overview again with fresh upload state (called after each upload); nothing before the first. */
+    void RefreshStatus();
+
+    /** The device gave an overview in this start (DisplayStatus): RefreshStatus then redraws it, not a message. */
+    bool OverviewShown();
+
+    /** Lines of the Status page of the device menu (DeviceMenu): name, firmware, server, Wi-Fi, uploads. */
+    std::vector<std::string> MenuStatusLines();
+
+    /** Lines of the Batterij page of the device menu: voltage, charge, power supply, hours left. */
+    std::vector<std::string> MenuBatteryLines();
+
+    /** The info QR code (link to the manual) on the screen, for "Info" in the device menu. */
+    void ShowInfoQR();
+#endif
+
+    /**
+     * Send an HTTPS POST request to the backend API.
      *
      * @param endpoint API endpoint.
      * @param dataSend Data to send in the POST request.

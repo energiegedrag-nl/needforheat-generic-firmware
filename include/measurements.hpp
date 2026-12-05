@@ -1,5 +1,7 @@
 #pragma once
+#include <cstdint>
 
+#include <ctime>
 #include <string>
 #include <unordered_map>
 
@@ -85,6 +87,27 @@ namespace Measurements
 		 * @returns JSON object of the property.
 		 */
 		cJSON *GetJSON();
+
+		/**
+		 * Unix timestamp of this measurement.
+		 */
+		time_t GetTimestamp() const { return m_timestamp; }
+
+		/**
+		 * Property name of this measurement.
+		 */
+		const std::string &GetProperty() const { return m_propertyName; }
+
+		/**
+		 * Compact binary form for the persistent buffer: 8-byte timestamp (little endian), property name,
+		 * a zero byte, the formatted value.
+		 */
+		std::string Serialize() const;
+
+		/**
+		 * Rebuild a measurement from Serialize() output. Returns false for malformed data.
+		 */
+		static bool Deserialize(const uint8_t *data, size_t length, Measurement &out);
 
 	private:
 		/**

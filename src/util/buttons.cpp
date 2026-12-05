@@ -7,14 +7,13 @@
 
 constexpr const char *TAG = "Buttons";
 
-constexpr int LONG_BUTTON_PRESS_DURATION = 10 * 2; // Number of half seconds minus one to wait: (10 s * 2 halfseconds)
 
 namespace Buttons
 {
     namespace
     {
         // Event queue used by the ISR and handler task.
-        static xQueueHandle s_gpioEventQueue;
+        static QueueHandle_t s_gpioEventQueue;
 
         // Vector to keep track of all buttons.
         static std::vector<std::shared_ptr<Button>> s_buttons;
@@ -60,7 +59,7 @@ namespace Buttons
                     vTaskDelay(Delay::MilliSeconds(500));
 
                     // Call the buttons callback based on the duration of the press.
-                    if (halfSeconds == LONG_BUTTON_PRESS_DURATION)
+                    if (halfSeconds == button->longPressSeconds * 2)
                     {
                         if (button->longPressCallback == nullptr)
                         {
@@ -108,6 +107,8 @@ namespace Buttons
                 s_gpioEventQueue = xQueueCreate(10, sizeof(Button));
 
                 auto err = gpio_install_isr_service(0);
+                if (err == ESP_ERR_INVALID_STATE)
+                    err = ESP_OK; // Already installed (shared by all buttons).
                 Error::CheckAppendName(err, TAG, "An error occured when installing isr service");
 
                 err = xTaskCreatePinnedToCore(ButtonPressHandlerTask,
@@ -119,6 +120,10 @@ namespace Buttons
                                               APP_CPU_NUM);
                 if (err != pdPASS)
                     ESP_LOGE(TAG, "An error occured when starting button press handler task");
+
+                // One queue and one handler task for all buttons. Without this, every AddButton() made a new queue
+                // and task, and the tasks of earlier buttons kept waiting on a queue that no longer got events.
+                s_initialized = true;
             }
         } // namespace
 
@@ -126,7 +131,8 @@ namespace Buttons
                             const std::string &name,
                             int trigger,
                             ButtonCallback_t cbShort,
-                            ButtonCallback_t cbLong)
+                            ButtonCallback_t cbLong,
+                            int longPressSeconds)
         {
             if (!s_initialized)
                 Init();
@@ -137,6 +143,7 @@ namespace Buttons
             button->trigger = trigger;
             button->shortPressCallback = cbShort;
             button->longPressCallback = cbLong;
+            button->longPressSeconds = longPressSeconds;
 
             ESP_LOGD(TAG, "Button added.\n"
                           "\tGPIO num: %d\n"

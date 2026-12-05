@@ -4,7 +4,7 @@ There are two kinds of releases.
 
 ## The library
 
-This repository is a library: a tag `vX.Y.Z` on `release/v3` (or `vX.Y.Z-rc.N` on a feature branch while it is being tested) starts the release workflow, which runs the host tests, builds the test project and creates a **draft release with release notes, without binaries**. Check the notes and publish the draft. Device repositories then pin the new tag in `lib_deps`.
+This repository is a library: a tag `vX.Y.Z` on `main` (or `vX.Y.Z-rc.N` on a feature branch while it is being tested) starts the release workflow, which runs the host tests, builds the test project and creates a **draft release with release notes, without binaries**. Check the notes and publish the draft. Device repositories then pin the new tag in `lib_deps`.
 
 ## A device firmware
 

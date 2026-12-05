@@ -31,6 +31,7 @@ Besides the measurements of the device firmware, the library uploads:
 | `battery_soc__0` | [-] | `%.2f` | 10 min | CoreInk: state of charge, 0–1, from the voltage |
 | `battery_remaining__h` | h | `%.1f` | 10 min | CoreInk on battery: estimated hours left |
 | `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` | V, A, [-] | | 10 min | CoreInk with an M5Stack BatteryBASE: cell voltage, charge current, starts |
+| `bbase_used__mAh`, `bbase_cells_type`, `bbase_force_failed` | mAh, [-], [-] | | 10 min | CoreInk with a BatteryBASE: charge counted from the cells now in, kind of cells (1 NiMH, 2 alkaline), a charge start without current (only when it happens) |
 | `occupancy__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones that answered |
 | `onboarded__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones |
 | `booted_fw` | version | `%s` | | at the first start of a new firmware version (USB flash or OTA update) |
@@ -46,7 +47,7 @@ Released firmware is flashed, registered and labelled in the [Energiegedrag Cock
 
 ## Developing
 
-See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-firmware/): prerequisites, using the library in a device firmware, measurement tasks, scheduling, uploading, testing and releasing. The current line is v3 (branch `release/v3`, ESP-IDF 6 through PlatformIO `espressif32@9.0.0`); documentation, README and TODO live on `main`.
+See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-firmware/): prerequisites, using the library in a device firmware, measurement tasks, scheduling, uploading, testing and releasing. The current line is v3 on branch `main` (ESP-IDF 6 through PlatformIO `espressif32@9.0.0`; `release/v3` was merged into `main` on 6-12-2026).
 
 ## Supported devices
 
@@ -66,7 +67,7 @@ See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-f
 * on the M5Stack CoreInk:
   * the provisioning steps and QR code on the e-ink screen, then an overview of the latest measurements, Wi-Fi, battery, people present and the last upload;
   * a device menu on the dial: Status, Batterij, Batterijpiep, Nu meten, Scherm verversen, Info (QR code of the campaign's information page), Wifi opnieuw, Herstarten, and Smartphones with presence detection;
-  * power-off between rounds on battery (real-time clock alarm), deep sleep on USB with the dial press opening the menu;
+  * power-off between rounds on battery (real-time clock alarm), where the power button switches the module on and opens the menu; deep sleep on USB, where turning the dial opens the menu; holding the power button 10 s switches it off until the next press;
   * battery estimate (state of charge and hours left) with warnings before the battery runs out.
 
 **Ready, being field tested:**
@@ -77,6 +78,8 @@ See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-f
 * Over-the-Air (OTA) firmware updates.
 
 **To-Do:** see [TODO.md](TODO.md).
+
+**Possible improvements, contributions welcome:** see [TODO.md § Ideas](TODO.md#ideas-contributions-welcome).
 
 ## Status
 Project is: in-progress

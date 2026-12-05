@@ -4,9 +4,12 @@
 #include <measurements.hpp>
 #include <secure_upload.hpp>
 #include <generic_esp_32.hpp>
+#include <util/round_trace.hpp>
+#include <util/upload_policy.hpp>
 
 #ifdef M5STACK_COREINK
 #include <specific_m5coreink/battery_voltage.hpp>
+#include "../scheduler/platform_m5stack_coreink.hpp"
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
@@ -33,24 +36,71 @@ namespace GenericTasks
 		// Calling WaitforOtherTasks will block this task
 		// until the other tasks have finished.
 		Scheduler::WaitForOtherTasks(taskInfo);
+		RoundTrace::Mark(RoundTrace::TasksDone);
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
 		PresenceDetection::WaitIfBluetoothActive();
 #endif // CONFIG_NFH_PRESENCE_DETECTION
+		RoundTrace::Mark(RoundTrace::BluetoothDone);
+
+		// On battery Wi-Fi stays off in rounds without an upload. A device that stays on (mains since this start, or a
+		// round whose power-off failed) can reach an upload moment in a later round: start Wi-Fi for it.
+		if (GenericESP32Firmware::UploadDeferred())
+			GenericESP32Firmware::RequestWifiAttempt();
 
 		secureUploadQueue.Upload();
+		RoundTrace::Mark(RoundTrace::Uploaded);
+
+#ifdef M5STACK_COREINK
+		// The overview was drawn at the measurement, before this upload ("7 niet verstuurd"): show the result.
+		GenericESP32Firmware::RefreshStatus();
+#endif
 	}
 
 	void HeartbeatTask(void *taskInfo)
 	{
 		// Add a measurement formatter for the heartbeat property.
-		Measurements::Measurement::AddFormatter("heartbeat__0", "%d");
+		Measurements::Measurement::AddFormatter("heartbeat", "%d");
 
 		static int heartbeatCounter = 0;
 		heartbeatCounter++;
 
-		Measurements::Measurement measurement("heartbeat__0", heartbeatCounter);
+		Measurements::Measurement measurement("heartbeat", heartbeatCounter);
 		secureUploadQueue.AddMeasurement(measurement);
+
+		// Diagnostics: the previous start did not end its round (hang, crash, task timeout; see RoundTrace::Stage).
+		// Once per start, with the first heartbeat.
+		if (heartbeatCounter == 1 && RoundTrace::PreviousEndedEarly())
+		{
+			Measurements::Measurement::AddFormatter("prev_round_stage", "%d");
+			Measurements::Measurement previous("prev_round_stage", static_cast<int>(RoundTrace::Previous()));
+			secureUploadQueue.AddMeasurement(previous);
+		}
+
+#ifdef M5STACK_COREINK
+		// Diagnostics: on battery the device should switch off between rounds (then the heartbeat restarts at 1 every
+		// round). Only sent when it failed, so a healthy device uploads nothing extra.
+		uint32_t failures = M5StackCoreInk::PowerOffFailures();
+		if (failures > 0)
+		{
+			Measurements::Measurement::AddFormatter("power_off_failures", "%d");
+			Measurements::Measurement powerOff("power_off_failures", static_cast<int>(failures));
+			secureUploadQueue.AddMeasurement(powerOff);
+
+			// What held the power on at the last failure (TODO battery): RTC status register 2, whether the RTC INT
+			// output was active, and how far ahead the alarm was set (should be about the wait, e.g. ~590 s).
+			auto diagnostics = M5StackCoreInk::LastPowerOffDiagnostics();
+			Measurements::Measurement::AddFormatter("rtc_status2", "%d");
+			Measurements::Measurement::AddFormatter("rtc_int", "%d");
+			Measurements::Measurement::AddFormatter("rtc_alarm_in__s", "%d");
+			Measurements::Measurement status2("rtc_status2", static_cast<int>(diagnostics.rtcStatus2));
+			Measurements::Measurement rtcInt("rtc_int", diagnostics.rtcIntActive ? 1 : 0);
+			Measurements::Measurement alarmIn("rtc_alarm_in__s", static_cast<int>(diagnostics.alarmIn_s));
+			secureUploadQueue.AddMeasurement(status2);
+			secureUploadQueue.AddMeasurement(rtcInt);
+			secureUploadQueue.AddMeasurement(alarmIn);
+		}
+#endif
 	}
 
 	void TimeSyncTask(void *taskInfo)
@@ -111,11 +161,14 @@ namespace GenericTasks
 						   nullptr,
 						   1,
 						   Scheduler::Interval::MINUTES_10);
+		// The upload task has its own interval: on battery the upload schedule (TODO #batch), on mains every round. A
+		// run condition decides per round (GenericESP32Firmware::UploadDueThisRound); the interval describes it.
 		Scheduler::AddTask(UploadTask,
-						   "Upload task",
+						   UPLOAD_TASK_NAME,
 						   4096,
 						   nullptr,
 						   1,
-						   Scheduler::Interval::MINUTES_10);
+						   static_cast<Scheduler::Interval>(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S));
+		Scheduler::SetRunCondition(UPLOAD_TASK_NAME, GenericESP32Firmware::UploadDueThisRound);
 	}
 } // namespace GenericTasks

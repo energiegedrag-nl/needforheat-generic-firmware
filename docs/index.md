@@ -16,4 +16,4 @@ The [needforheat-generic-firmware](https://github.com/energiegedrag-nl/needforhe
 
 ## Versions and branches
 
-The current line is **v3** (branch `release/v3`), built with ESP-IDF 6 through PlatformIO (`platform = espressif32@9.0.0`). Device repositories pin a tag of this library in `lib_deps`. The branch `main` holds the documentation, README and TODO; code changes for the v3 line go to `release/v3` through pull requests. Release candidates (`v3.5.0-rc.N`) are tagged on feature branches while a change is being tested on devices.
+The current line is **v3** (branch `main`; `release/v3` was merged into it on 6-12-2026), built with ESP-IDF 6 through PlatformIO (`platform = espressif32@9.0.0`). Device repositories pin a tag of this library in `lib_deps`. The branch `main` holds the documentation, README and TODO; code changes for the v3 line go to `release/v3` through pull requests. Release candidates (`v3.5.0-rc.N`) are tagged on feature branches while a change is being tested on devices.

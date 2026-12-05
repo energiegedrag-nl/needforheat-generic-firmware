@@ -35,4 +35,4 @@ To get a full preview of the [MkDocs](https://www.mkdocs.org/) generated content
 
 The site is built from `docs/` and `mkdocs.yml` on `main` by the *build-documentation* workflow and published on [GitHub Pages](https://energiegedrag-nl.github.io/needforheat-generic-firmware/). Change it with a pull request to `main`, like the README and TODO.
 
-The pages describe the current state of the v3 line only: no history, no done items (those are in the git history and the release notes). When a change in `release/v3` changes what a developer needs to know, update the page in the same round. Open work goes in [TODO.md](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md), not here.
+The pages describe the current state of the v3 line only: no history, no done items (those are in the git history and the release notes). When a change in the code changes what a developer needs to know, update the page in the same round. Open work goes in [TODO.md](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md), not here.
