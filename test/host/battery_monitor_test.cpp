@@ -181,6 +181,33 @@ int main()
 	Reading ok;
 	ok.level = Level::Ok;
 	Check(FooterText(ok).empty(), "no footer when ok");
+
+	// BatteryBASE: the cells' energy adds to the hours left; warnings then name the AAA cells.
+	{
+		Check(Near(HoursLeft(0.5, m, 1.0, 34.0 * 10), HoursLeft(0.5, m, 1.0) + 10), "extra energy adds hours");
+		State bs;
+		bool dirtyB = false;
+		Reading none = Update(bs, 3.95, 1796000000, m, dirtyB, true, false);
+		Check(none.extraHours == -1, "no BatteryBASE: no cell hours");
+		State cs;
+		Reading with = Update(cs, 3.95, 1796000000, m, dirtyB, true, false, 472 * 3.7 * 3.6);
+		Check(Near(with.hours, HoursLeft(with.soc, m, 1.0) + 472 * 3.7 * 3.6 / 34.0) && with.level == Level::Ok,
+			  "LiPo plus a full NiMH set");
+		Check(Near(with.extraHours, 472 * 3.7 * 3.6 / 34.0), "the cells' part");
+		State es;
+		Reading empty = Update(es, 3.70, 1796000000, m, dirtyB, true, false, 0);
+		Check(Near(empty.extraHours, 0) && empty.level != Level::Ok, "empty cells, low LiPo: a warning");
+		Reading day;
+		day.level = Level::Day;
+		day.hours = 18;
+		day.extraHours = 0;
+		Check(FooterText(day) == "AAA: nog ±18 u", "footer day with cells");
+		day.level = Level::Today;
+		day.hours = 5;
+		Check(FooterText(day) == "vervang AAA ±5 u", "footer today with cells");
+		Reading charging = Update(cs, 4.10, 1796000600, m, dirtyB, false, true, 472 * 3.7 * 3.6);
+		Check(charging.usb && charging.hours == -1, "while the BatteryBASE charges: no hours, as on USB");
+	}
 	Check(HoursText(100) == "±4 dagen", "days");
 	// "±" is two bytes in UTF-8; count characters.
 	auto chars = [](const std::string &t)
