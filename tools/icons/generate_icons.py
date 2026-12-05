@@ -37,6 +37,8 @@ ICONS = {
     "info": ("info-fill", "4158bdc6accf8323ff4ab315cace65ce2dd75e04f07725395171ce4c7c0d2b3e"),  # more information (button)
     "charging": ("power-fill", "8d37a03610dc74dd4ac0f6c570b667bea70152bfbffb7c046bd1079f37cf426b"),  # plug: the BASE is charging
     "uploaded": ("cloud_done-fill", "7acf39049e5d2eaafd5479a8cf2028564289f842f827b64091fcc9bc4597de07"),  # last upload succeeded (footer, next to the time)
+    # a ruler: the time of the latest measurement (header). Outlined: filled, the ticks are lost at 20 px.
+    "measured": ("straighten", "cab7cb21b192bdcd5fa37ec6c76b39f644f5503ccac3b86806d9b0fb008318ef"),
 }
 
 OUT = Path("include/util/icons.hpp")
