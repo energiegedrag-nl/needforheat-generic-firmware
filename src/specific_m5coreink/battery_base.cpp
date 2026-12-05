@@ -21,7 +21,7 @@ namespace M5CoreInkSpecific
         namespace
         {
             constexpr const char *TAG = "BatteryBASE";
-            constexpr const char *NVS_NAMESPACE = "twomes_storage";
+            constexpr const char *NVS_NAMESPACE = "nfh_storage";
             constexpr const char *NVS_KEY_STARTS = "bbase_starts";
             constexpr const char *NVS_KEY_CELLS = "bbase_cells"; // BatteryBase::Serialize(CellsState)
             constexpr time_t CLOCK_SET_AFTER = 1704067200;       // 2024: before that the clock is not set yet

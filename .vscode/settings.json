@@ -23,7 +23,6 @@
         "powerpin.h": "c",
         "scheduler.h": "c",
         "stdbool.h": "c",
-        "twomes_scd41.h": "c",
         "property_format.h": "c",
         "upload.h": "c"
     },
