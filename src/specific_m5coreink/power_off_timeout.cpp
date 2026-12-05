@@ -26,6 +26,11 @@ namespace M5CoreInkSpecific
             // Power off the M5CoreINK.
             powerpin_reset();
 
+            // Still running: USB keeps it on. Buttons and serial log back.
+            vTaskDelay(Delay::MilliSeconds(500));
+            powerpin_restore_buttons();
+            powerpin_restore_console();
+
             vTaskDelete(nullptr);
         }
     } // namespace

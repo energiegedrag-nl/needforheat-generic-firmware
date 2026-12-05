@@ -18,6 +18,8 @@ void rtc_syncronize_rtc_time();
 void rtc_syncronize_sys_time();
 void rtc_print_time();
 void rtc_set_alarm(time_t);
+// Disable the alarm interrupt and clear its flag: the module then stays off until the power button (or USB).
+void rtc_disable_alarm();
 time_t rtc_get_alarm();
 bool rtc_woken_by_alarm();
 

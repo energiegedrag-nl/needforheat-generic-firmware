@@ -36,6 +36,7 @@
 #include <util/provisioning_code.hpp>
 #include <util/upload_policy.hpp>
 #include <util/local_time.hpp>
+#include <util/round_trace.hpp>
 #include <specific_m5coreink/powerpin.h>
 #include <specific_m5coreink/rtc.h>
 #include <specific_m5coreink/battery_voltage.hpp>
@@ -104,6 +105,13 @@ constexpr int NTP_MAX_WAIT_MS = 2 * 1000; // 2 seconds.
 
 constexpr const char *TAG = "Twomes generic ESP32 firmware library";
 constexpr const char *NVS_NAMESPACE = "twomes_storage";
+#ifdef M5STACK_COREINK
+// Safety alarm at the start (see Initialize): the next multiple of the shortest round interval, when the clock is set.
+constexpr time_t SAFETY_ALARM_INTERVAL_S = 10 * 60;
+constexpr time_t SAFETY_ALARM_PLAUSIBLE_AFTER_S = 1704067200; // 2024-01-01
+// A provisioned start must reach its first round within this time (Wi-Fi, activation); Mark(TasksStarted) re-arms.
+constexpr uint32_t START_WATCHDOG_S = 11 * 60;
+#endif // M5STACK_COREINK
 constexpr const char *DEVICE_SERVICE_NAME_PREFIX = "TWOMES-";
 constexpr const char *QR_CODE_PAYLOAD_TEMPLATE = "{\n\"ver\":\"v1\",\n\"name\":\"%s\",\n\"pop\":\"%s\",\n\"transport\":\"ble\"\n}";
 constexpr const char *POST_DEVICE_PAYLOAD_TEMPLATE = "{\n\"name\":\"%s\",\n\"device_type\":\"%s\",\n\"activation_token\":\"%s\"\n}";
@@ -326,6 +334,9 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
         void PowerOff()
         {
+            // Switched off on purpose: no alarm, it stays off until the power button.
+            rtc_disable_alarm();
+
             // Buzz the buzzer 1000ms to signal power off.
             Buzzer::Buzz(1000);
 
@@ -341,6 +352,11 @@ namespace GenericESP32Firmware
             // Let the refresh finish and power the panel down before the power is cut.
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
+
+            // Still running: USB keeps it on. Buttons and serial log back.
+            vTaskDelay(Delay::MilliSeconds(500));
+            powerpin_restore_buttons();
+            powerpin_restore_console();
         }
 #endif // M5STACK_COREINK
 
@@ -1224,6 +1240,9 @@ namespace GenericESP32Firmware
             Screen::Instance().PrepareForPowerOff();
             powerpin_reset();
             // Still running: USB power keeps the CoreInk on. Wait instead.
+            vTaskDelay(Delay::MilliSeconds(500));
+            powerpin_restore_buttons();
+            powerpin_restore_console();
 #endif // M5STACK_COREINK
             vTaskDelay(Delay::Seconds(delay_s));
             esp_restart();
@@ -1266,6 +1285,7 @@ namespace GenericESP32Firmware
         ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
 
         NVS::Initialize();
+        RoundTrace::Begin();
 
         InitializeTimezone("UTC");
 
@@ -1275,6 +1295,25 @@ namespace GenericESP32Firmware
 
         // Resting voltage before Wi-Fi is on: the best estimate of the charge (BatteryMonitor).
         M5CoreInkSpecific::BatteryAtBoot();
+        M5StackCoreInk::CheckWakeFromPowerOff();
+
+        // Safety net on battery. The next round's alarm used to be set only at the end of a round, just before the
+        // power-off; a start that hung or restarted before that (a crash, the scheduler's task timeout, a voltage dip)
+        // then left the module off with no alarm until someone pressed the power button, while the e-ink screen kept
+        // showing the last round (2-12-2026: off from 13:50 to 15:04). Set the next interval's alarm now, and restart a
+        // start that does not finish its round: whatever goes wrong, the module is back at the next round. Only for a
+        // provisioned module: before pairing it switches off on purpose until the power button.
+        if (!GetBearer().empty())
+        {
+            time_t now = time(nullptr);
+            if (now > SAFETY_ALARM_PLAUSIBLE_AFTER_S)
+            {
+                time_t next = (now / SAFETY_ALARM_INTERVAL_S + 1) * SAFETY_ALARM_INTERVAL_S;
+                rtc_set_alarm(next);
+                ESP_LOGI(TAG, "Safety alarm set for the next round, in %lld s.", static_cast<long long>(next - now));
+            }
+            RoundTrace::ArmWatchdog(START_WATCHDOG_S);
+        }
 #endif // M5STACK_COREINK
 
         auto err = InitializeWireless();
@@ -1298,6 +1337,7 @@ namespace GenericESP32Firmware
 
         err = StartWireless();
         Error::CheckAppendName(err, TAG, "An error occured inside GenericFirmware::<unnamed>::StartWireless()");
+        RoundTrace::Mark(RoundTrace::Wireless);
 
 #ifdef ESP32DEV
         // Sync time immediately because there is no RTC.
@@ -1351,6 +1391,7 @@ namespace GenericESP32Firmware
             }
         }
 
+        RoundTrace::Mark(RoundTrace::Ready);
         ESP_LOGI(TAG, "Finished initialization.");
     }
 
