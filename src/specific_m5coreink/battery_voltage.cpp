@@ -115,12 +115,12 @@ namespace M5CoreInkSpecific
             {
                 BatteryMonitor::State copy = s_state;
                 s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty, s_knownOnBattery,
-                                                   s_externalPower || s_bbaseCharging, cells_J);
+                                                   s_externalPower, cells_J, s_bbaseCharging);
                 dirty = false;
             }
             else
                 s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty, s_knownOnBattery,
-                                                   s_externalPower || s_bbaseCharging, cells_J);
+                                                   s_externalPower, cells_J, s_bbaseCharging);
             s_haveReading = true;
             if (s_reading.level == BatteryMonitor::Level::Critical && before != BatteryMonitor::Level::Critical &&
                 before != BatteryMonitor::Level::Empty)
@@ -133,7 +133,25 @@ namespace M5CoreInkSpecific
                     ESP_LOGW(TAG, "Could not store the battery state: %s", esp_err_to_name(err));
             }
             ESP_LOGD(TAG, "%.3f V, charge %.0f%%, %s, %.1f h left, level %d, factor %.2f", voltage, s_reading.soc * 100,
-                     s_reading.usb ? "USB" : "battery", s_reading.hours, static_cast<int>(s_reading.level), s_state.factor);
+                     s_reading.usb ? "USB" : s_reading.charging ? "battery, BatteryBASE charging" : "battery", s_reading.hours, static_cast<int>(s_reading.level), s_state.factor);
+        }
+
+        /**
+         * The BatteryBASE started a charge in this boot, after the resting reading: keep that reading's hours left, to
+         * count them down while it charges (written once per charge). The rest of this boot counts as charging too.
+         */
+        void NoteChargeStarted()
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            s_bbaseCharging = true;
+            time_t now = time(nullptr);
+            if (now < 1704067200 || !s_haveReading || s_reading.usb)
+                return; // no clock yet, or no resting reading to start from: the hours stay unknown while it charges
+            BatteryMonitor::NoteChargeStart(s_state, now, s_reading.hours);
+            auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY, BatteryMonitor::Serialize(s_state));
+            if (err != ESP_OK)
+                ESP_LOGW(TAG, "Could not store the battery state: %s", esp_err_to_name(err));
+            ESP_LOGI(TAG, "BatteryBASE charge started with %.1f h left: counting down while it charges.", s_reading.hours);
         }
     } // namespace
 
@@ -155,7 +173,11 @@ namespace M5CoreInkSpecific
             usb = s_reading.usb && !bbaseCharging; // while the BatteryBASE charges, the voltage cannot tell USB
         }
         if (bbase)
+        {
             BatteryBaseDriver::Act(voltage, usb);
+            if (!bbaseCharging && BatteryBaseDriver::GetStatus().charging)
+                NoteChargeStarted();
+        }
     }
 
     void SetExternalPower()
