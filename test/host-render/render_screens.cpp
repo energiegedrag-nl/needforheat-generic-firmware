@@ -305,7 +305,7 @@ namespace
 				 s.footerRight = "accu"; // left out when it does not fit next to the upload status
 				 l.DrawStatus(s);
 			 }},
-			{"34-bbase-charging", [](ScreenLayout &l)
+			{"40-bbase-charging", [](ScreenLayout &l)
 			 {
 				 // A BatteryBASE charges the LiPo from its AAA cells: a plus in the battery icon, not the USB bolt.
 				 ScreenLayout::Status s;
@@ -318,7 +318,7 @@ namespace
 				 s.footerLeft = "icon:uploaded 00:00";
 				 l.DrawStatus(s);
 			 }},
-			{"35-usb-power", [](ScreenLayout &l)
+			{"41-usb-power", [](ScreenLayout &l)
 			 {
 				 // The same overview on USB power, for comparison: the bolt.
 				 ScreenLayout::Status s;
