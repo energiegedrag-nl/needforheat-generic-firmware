@@ -292,7 +292,15 @@ int ScreenLayout::BatteryIcon(int x, int battery)
 	int y = (HEADER_H - BODY_H) / 2;
 	m_canvas.drawRect(x, y, BODY_W, BODY_H, WHITE);
 	m_canvas.fillRect(x + BODY_W, y + (BODY_H - NUB_H) / 2, NUB_W, NUB_H, WHITE);
-	if (battery >= 5)
+	if (battery == 6)
+	{
+		// A BatteryBASE charges the cell from its AAA cells: full body with a black plus, not the USB bolt (6-12-2026).
+		// No bars: the charging voltage makes the cell look fuller than it is.
+		m_canvas.fillRect(x + 1, y + 1, BODY_W - 2, BODY_H - 2, WHITE);
+		m_canvas.fillRect(x + 5, y + 4, 7, 2, BLACK);
+		m_canvas.fillRect(x + 7, y + 2, 2, 6, BLACK);
+	}
+	else if (battery >= 5)
 	{
 		// USB power: full body with a black lightning bolt.
 		m_canvas.fillRect(x + 1, y + 1, BODY_W - 2, BODY_H - 2, WHITE);

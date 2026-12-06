@@ -49,7 +49,7 @@ public:
 		bool wifiConnected = true;
 		std::string badge;										// e.g. "TEST" for a test server; empty: none
 		std::string device;										// not shown on the overview (since 18-11); kept for callers
-		int battery = -1;										// header icon: 0..4 bars, 5 USB power; -1 none
+		int battery = -1;										// header icon: 0..4 bars, 5 USB power, 6 BatteryBASE charging; -1 none
 		std::string bigLabel;									// e.g. "CO₂" (subscript digits allowed)
 		std::string bigValue;									// e.g. "612"
 		std::string bigUnit;									// e.g. "ppm": smaller, right after the value
