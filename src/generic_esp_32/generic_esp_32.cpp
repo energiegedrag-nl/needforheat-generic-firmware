@@ -2122,7 +2122,7 @@ namespace GenericESP32Firmware
         if (haveBattery)
         {
             if (status.battery < 0)
-                status.battery = battery.usb ? 5 : battery.bars;
+                status.battery = battery.usb ? 5 : battery.charging ? 6 : battery.bars;
             if (battery.level == BatteryMonitor::Level::Critical)
             {
                 // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep

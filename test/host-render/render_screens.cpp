@@ -305,6 +305,32 @@ namespace
 				 s.footerRight = "accu"; // left out when it does not fit next to the upload status
 				 l.DrawStatus(s);
 			 }},
+			{"40-bbase-charging", [](ScreenLayout &l)
+			 {
+				 // A BatteryBASE charges the LiPo from its AAA cells: a plus in the battery icon, not the USB bolt.
+				 ScreenLayout::Status s;
+				 s.date = "icon:measured za 02:20";
+				 s.battery = 6;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "655";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "19,8°C"}, {"icon:humidity", "51%"}, {"icon:person", "2"}};
+				 s.footerLeft = "icon:uploaded 00:00";
+				 l.DrawStatus(s);
+			 }},
+			{"41-usb-power", [](ScreenLayout &l)
+			 {
+				 // The same overview on USB power, for comparison: the bolt.
+				 ScreenLayout::Status s;
+				 s.date = "icon:measured za 02:20";
+				 s.battery = 5;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "655";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "19,8°C"}, {"icon:humidity", "51%"}, {"icon:person", "2"}};
+				 s.footerLeft = "icon:uploaded 02:20";
+				 l.DrawStatus(s);
+			 }},
 		};
 		return samples;
 	}
