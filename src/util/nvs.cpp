@@ -2,6 +2,9 @@
 
 #include <util/error.hpp>
 
+#include <string>
+#include <vector>
+
 namespace NVS
 {
     namespace
@@ -18,6 +21,157 @@ namespace NVS
             auto err = nvs_commit(handle);
             nvs_close(handle);
             return err;
+        }
+
+        /**
+         * Copies every entry of namespace `from` into `to`, once: only when `to` is still empty and `from` is not.
+         * The NVS namespace was renamed from twomes_storage to nfh_storage on 4-12-2026 (generic #87) with the same
+         * keys; without this a device flashed without erasing lost its pairing, server token, smartphones, battery
+         * state and BatteryBASE counters. The old namespace is left as it is (an older firmware still finds it).
+         */
+        void MigrateNamespace(const char *from, const char *to)
+        {
+            nvs_iterator_t it = nullptr;
+            if (nvs_entry_find(NVS_DEFAULT_PART_NAME, to, NVS_TYPE_ANY, &it) == ESP_OK)
+            {
+                nvs_release_iterator(it);
+                return; // already in use (or migrated)
+            }
+            struct Entry
+            {
+                std::string key;
+                nvs_type_t type;
+            };
+            std::vector<Entry> entries;
+            esp_err_t err = nvs_entry_find(NVS_DEFAULT_PART_NAME, from, NVS_TYPE_ANY, &it);
+            while (err == ESP_OK)
+            {
+                nvs_entry_info_t info;
+                nvs_entry_info(it, &info);
+                entries.push_back({info.key, info.type});
+                err = nvs_entry_next(&it);
+            }
+            nvs_release_iterator(it);
+            if (entries.empty())
+                return;
+
+            nvs_handle_t src, dst;
+            if (nvs_open(from, NVS_READONLY, &src) != ESP_OK)
+                return;
+            if (nvs_open(to, NVS_READWRITE, &dst) != ESP_OK)
+            {
+                nvs_close(src);
+                return;
+            }
+            int copied = 0;
+            for (const auto &e : entries)
+            {
+                const char *k = e.key.c_str();
+                esp_err_t r = ESP_ERR_NOT_SUPPORTED;
+                switch (e.type)
+                {
+                case NVS_TYPE_U8:
+                {
+                    uint8_t v;
+                    r = nvs_get_u8(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_u8(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_I8:
+                {
+                    int8_t v;
+                    r = nvs_get_i8(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_i8(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_U16:
+                {
+                    uint16_t v;
+                    r = nvs_get_u16(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_u16(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_I16:
+                {
+                    int16_t v;
+                    r = nvs_get_i16(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_i16(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_U32:
+                {
+                    uint32_t v;
+                    r = nvs_get_u32(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_u32(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_I32:
+                {
+                    int32_t v;
+                    r = nvs_get_i32(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_i32(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_U64:
+                {
+                    uint64_t v;
+                    r = nvs_get_u64(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_u64(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_I64:
+                {
+                    int64_t v;
+                    r = nvs_get_i64(src, k, &v);
+                    if (r == ESP_OK)
+                        r = nvs_set_i64(dst, k, v);
+                    break;
+                }
+                case NVS_TYPE_STR:
+                {
+                    size_t len = 0;
+                    r = nvs_get_str(src, k, nullptr, &len);
+                    if (r == ESP_OK)
+                    {
+                        std::string v(len, ' ');
+                        r = nvs_get_str(src, k, v.data(), &len);
+                        if (r == ESP_OK)
+                            r = nvs_set_str(dst, k, v.c_str());
+                    }
+                    break;
+                }
+                case NVS_TYPE_BLOB:
+                {
+                    size_t len = 0;
+                    r = nvs_get_blob(src, k, nullptr, &len);
+                    if (r == ESP_OK)
+                    {
+                        std::vector<uint8_t> v(len);
+                        r = nvs_get_blob(src, k, v.data(), &len);
+                        if (r == ESP_OK)
+                            r = nvs_set_blob(dst, k, v.data(), len);
+                    }
+                    break;
+                }
+                default:
+                    break;
+                }
+                if (r == ESP_OK)
+                    copied++;
+                else
+                    ESP_LOGW(TAG, "Could not copy %s/%s to %s: %s", from, k, to, esp_err_to_name(r));
+            }
+            nvs_commit(dst);
+            nvs_close(dst);
+            nvs_close(src);
+            ESP_LOGI(TAG, "Copied %d of %d entries from %s to %s.", copied, static_cast<int>(entries.size()), from, to);
         }
     } // namespace
 
@@ -44,6 +198,7 @@ namespace NVS
 
         ESP_LOGD(TAG, "NVS initialized.");
         initialized = true;
+        MigrateNamespace("twomes_storage", "nfh_storage");
     }
 
     esp_err_t Set(const char *ns, const char *key, const std::string &val)

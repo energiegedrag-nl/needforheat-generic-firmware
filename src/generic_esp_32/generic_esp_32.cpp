@@ -1438,6 +1438,10 @@ namespace GenericESP32Firmware
         powerpin_set();
 #endif // M5STACK_COREINK
 
+        // NVS first: the OTA check below reads and writes it, and NVS::Initialize() copies twomes_storage to
+        // nfh_storage once (renamed 4-12-2026), which only works while nfh_storage is still empty.
+        NVS::Initialize();
+
 #ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
         OTAFirmwareUpdater::CheckUpdateFinishedSuccessfully();
 #endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
@@ -1445,8 +1449,6 @@ namespace GenericESP32Firmware
         s_deviceTypeName = deviceTypeName;
 
         ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
-
-        NVS::Initialize();
         RoundTrace::Begin();
 
         InitializeTimezone("UTC");
