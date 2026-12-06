@@ -58,6 +58,7 @@ nav:
     - Scheduling: measuring/scheduling.md
     - Measurement tasks: measuring/running-tasks.md
     - Uploading: measuring/uploading.md
+    - Battery life and upload interval: measuring/battery-life.md
   - Testing: testing.md
   - Provisioning:
     - Overview: provisioning/overview.md
