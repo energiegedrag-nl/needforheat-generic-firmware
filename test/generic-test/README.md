@@ -16,7 +16,7 @@ This example is a PlatformIO project that uses the [needforheat-generic-firmware
 The NeedForHeat Generic-Test example only sends [generic data sent by any NeedForHeat measurement device](https://github.com/energiegedrag-nl/needforheat-generic-firmware#readme) a NeedForHeat server.
 
 ## Deploying
-To deploy this software, see the [deploying section in the needforheat-generic-firmware library documentation](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/docs/deploying/prerequisites.md)
+To deploy this software, see the [deploying section in the needforheat-generic-firmware library documentation](https://energiegedrag-nl.github.io/needforheat-generic-firmware/deploying/)
 
 ## Developing
 To develop software for, or based on this software, see the [developing section in the needforheat-generic-firmware library documentation](https://github.com/energiegedrag-nl/needforheat-generic-firmware)

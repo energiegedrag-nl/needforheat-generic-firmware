@@ -3,7 +3,7 @@ This repository contains the generic firmware, with features common to various N
 
 > **Own deployment.** This repository is maintained by [energiegedrag-nl](https://github.com/energiegedrag-nl) and deployed under `energiegedrag.nl`. To run your own instance, replace `energiegedrag-nl` by your GitHub organisation and `energiegedrag.nl` by your domain (hosts used: `api.<domain>`, `manuals.<domain>`), consistently in configuration and build settings.
 
-See [NeedForHeat presence detection documentation](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/docs/deploying/configuring-presence-detection.md) for more specific information about the optional presence detection capabilities of this NeedForHeat generic firmware.
+Documentation for developers: **[energiegedrag-nl.github.io/needforheat-generic-firmware](https://energiegedrag-nl.github.io/needforheat-generic-firmware/)**. Flashing and handing out devices is done in the [Energiegedrag Cockpit](https://github.com/energiegedrag-nl/energiegedrag-cockpit).
 
 ## Table of contents<!-- omit in toc -->
 - [General info](#general-info)
@@ -20,76 +20,62 @@ See [NeedForHeat presence detection documentation](https://github.com/energieged
 
 ![NeedForHeat generic firmware functions overview](./docs/needforheat-generic-firmware-functions.png)
 
-Different NeedForHeat measurement devices may have various features in common, including device preperation, provisioning of home Wi-Fi network credentials via Bluetooth Low Energy (BLE) or via a temporary software access point (SoftAP), device-server activation, network time synchronisation, persistent buffering and secure uploading of measurement data. The generic firmware currently uploads the following data: 
+NeedForHeat measurement devices have much in common: provisioning of the home Wi-Fi over Bluetooth Low Energy with the NeedForHeat app, activation on the server, a clock synchronised over NTP, buffering of measurements on flash, secure uploading, and power management on battery. This library provides those features, so a device firmware (such as the [living room module](https://github.com/energiegedrag-nl/needforheat-living-room-module-firmware) or the [P1 reader](https://github.com/energiegedrag-nl/needforheat-p1-reader-firmware)) only adds its sensors.
 
-| Sensor | Property or *timestamp*           | Unit | [Printf format](https://en.wikipedia.org/wiki/Printf_format_string) | Default measurement interval \[h:mm:ss\] | Description                            |
-|--------|--------------------|------|--------|-------------------|----------------------------------------|
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `heartbeat` |   | %d     | 0:10:00           | Incrementing counter indicating the device is working                       |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_voltage__V` | V  | %.2f   | 0:10:00           | Measures the battery voltage                      |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_soc__0` | [-]  | %.2f   | 0:10:00           | M5Stack CoreInk: estimated state of charge (0..1) from the resting voltage at boot |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `battery_remaining__h` | h  | %.1f   | 0:10:00           | M5Stack CoreInk, only on battery: estimated hours left (was `battery_runtime__h` up to v3.5.0-rc.4); with a BatteryBASE including what its AAA cells can still put into the LiPo |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `power_off_failures` | [-]  | %d   | 0:10:00           | M5Stack CoreInk, only when non-zero: rounds since the start in which the RTC INT output or the power button kept the device on; with `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32)  | `prev_round_stage` | [-]  | %d   | at start          | only when the previous start did not end its round: the last stage it reached (1 boot, 2 Wi-Fi, 3 ready, 4 tasks started, 5 tasks done, 6 Bluetooth done, 7 uploaded, 8 round ended); 100 + task id: that task hung (scheduler timeout); 200 + stage: hung after that stage (round watchdog: 11 min, 2 min for the power-off, so 209 = hung while switching off); 11: the RTC alarm read back wrong before switching off |
-| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) ADS1115  | `bbase_cells__V` | V  | %.3f   | 0:10:00           | If a BatteryBASE is present: voltage of the three AAA cells in series |
-| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) ADS1115  | `bbase_charge__A` | A  | %.4f   | 0:10:00           | If a BatteryBASE is present: current charging the CoreInk's LiPo (0: not charging) |
-| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_starts` | [-]  | %d   | 0:10:00           | If a BatteryBASE is present: charges started by the firmware (kept in NVS) |
-| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_used__mAh` | mAh  | %.1f   | 0:10:00           | If a BatteryBASE is present: charge counted into the LiPo from the cells now in (from the measured charge current; starts again at 0 when other cells are put in) |
-| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_cells_type` | [-]  | %d   | 0:10:00           | If a BatteryBASE is present: kind of cells, from their resting voltage when put in: 1 NiMH, 2 alkaline |
-| [BatteryBASE](https://github.com/energiegedrag-nl/needforheat-battery-base-hardware) | `bbase_force_failed` | [-]  | %d   | when it happens   | Only in a round in which the firmware started a charge (FORCE) and no charge current followed: 1 |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) Bluetooth  | `occupancy__p`         | [-]   | %u   | 0:10:00           | If enabled; number of smartphones responding to Bluetooth name request                        |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) Bluetooth  | `onboarded__p`         | [-]   | %u   | 0:10:00           | If enabled; number of smartphones that were onboarded and that are regularly sent Bluetooth name requests                        |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) device clock  | *`timestamp`* | [Unix time](https://en.wikipedia.org/wiki/Unix_time)   | %d   | 0:10:00           | Each measurement is timestamped |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) device clock  | *`upload_time`* | [Unix time](https://en.wikipedia.org/wiki/Unix_time)   | %d   | 0:10:00           | Uploads of the contents of the secure upload queue to a [NeedForHeat server](https://github.com/energiegedrag-nl/needforheat-server-configuration) are timestamped |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) internet | `booted_fw`         | version   | %s   | 48:00:00           | Version string of firmware on first boot after provisioning or OTA update                        |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) internet | `new_fw`         | version   | %s   | 48:00:00  | If Over-The-Air (OTA) firmware updates are enabled; data is only logged when new valid firmware was downloaded |
-| [ESP32](https://en.wikipedia.org/wiki/ESP32) internet  | (none yet)         | [-]   | %u   | 24:00:00           | Device clock is synchronized regularly via the internet over NTP (time skew will be recorded in a future version of the firmware) |
+Besides the measurements of the device firmware, the library uploads:
 
-This software repository provides a shared libary for many of these common features. With this library, we also intend to make it easier to port software between NeedForHeat devices based on an ESP32 SoC. This facilitates development of firmware for NeedForHeat measurement devices.
+| Property | Unit | Format | Interval | Description |
+|---|---|---|---|---|
+| `heartbeat` | | `%d` | 10 min | counter within one start of the ESP32; 1 in every round on a device that switches off between rounds |
+| `battery_voltage__V` | V | `%.2f` | 10 min | CoreInk: battery voltage |
+| `battery_soc__0` | [-] | `%.2f` | 10 min | CoreInk: state of charge, 0–1, from the voltage |
+| `battery_remaining__h` | h | `%.1f` | 10 min | CoreInk on battery: estimated hours left |
+| `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` | V, A, [-] | | 10 min | CoreInk with an M5Stack BatteryBASE: cell voltage, charge current, starts |
+| `bbase_used__mAh`, `bbase_cells_type`, `bbase_force_failed` | mAh, [-], [-] | | 10 min | CoreInk with a BatteryBASE: charge counted from the cells now in, kind of cells (1 NiMH, 2 alkaline), a charge start without current (only when it happens) |
+| `occupancy__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones that answered |
+| `onboarded__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones |
+| `booted_fw` | version | `%s` | | at the first start of a new firmware version (USB flash or OTA update) |
+| `new_fw` | version | `%s` | | with OTA updates: a new version was downloaded |
+| `measurement_interval__s`, `upload_interval__s`, `upload_offset__s` | s | `%d` | | at the first start and when they change: what to expect from this device |
+| `prev_round_stage`, `power_off_failures`, `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` | | `%d` | | CoreInk, only when something went wrong: diagnostics of the previous round and the power-off |
+
+Every measurement has its own timestamp (Unix time), normally the start of its round.
 
 ## Deploying
 
-Go to the [deploying section of the needforheat-generic-firmware library documentation](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/docs/deploying/prerequisites.md) to learn you can deploy binary releases of the firmware, i.e. without changing the source code, without a development environment and without needing to compile the source code.
+Released firmware is flashed, registered and labelled in the [Energiegedrag Cockpit](https://github.com/energiegedrag-nl/energiegedrag-cockpit) (flash station in Chrome or Edge, firmware mirror, inventory); see its [deployment guide](https://github.com/energiegedrag-nl/energiegedrag-cockpit/blob/main/docs/deploying-devices.md). No development environment is needed.
 
-## Developing 
-Go to the [developing section of the needforheat-generic-firmware library documentation](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/docs/starting/prerequisites.md) to learn how you can change the source code using a development environment and compile the source code into a binary release of the firmware that can be deployed, either via the development environment, or via the method described in the section [Deploying](#deploying).
+## Developing
+
+See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-firmware/): prerequisites, using the library in a device firmware, measurement tasks, scheduling, uploading, testing and releasing. The current line is v3 on branch `main` (ESP-IDF 6 through PlatformIO `espressif32@9.0.0`; `release/v3` was merged into `main` on 6-12-2026).
 
 ## Supported devices
 
-Ths firmware currently only supports ESP32 devices. In particular, we tested on:
-
-- [LilyGO TTGO T7 Mini32 V1.3 ESP32](https://github.com/LilyGO/ESP32-MINI-32-V1.3)
-- [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk)`
+- [M5Stack CoreInk](https://docs.m5stack.com/en/core/coreink) (environment `M5STACK_COREINK`), optionally with an M5Stack BatteryBASE: all features, including screen, menu and power-off between rounds;
+- other ESP32 boards, such as the [LilyGO TTGO T7 Mini32 V1.3](https://github.com/LilyGO/ESP32-MINI-32-V1.3) (environment `ESP32DEV`): without the CoreInk-specific features; they stay on between rounds.
 
 ## Features
 
-The current line is v3.5 (branch `main`; latest release v3.4.0, v3.5.0 release candidates in test), used by the living room module and the P1 reader. Branch `release/v3` has been merged into `main`.
-
 **Ready and field tested:**
 
-* Unified Provisioning over Bluetooth Low Energy (BLE; ESP32 only) and SoftAP
-* Provisioning QR code v2: `NFH:` + Base32 in alphanumeric mode (QR version 2), with CRC-8 and a 64-bit proof of possession
-* Choice of test or production server during provisioning (endpoint `nfh-config`, only host names from the built-in list)
-* Time synchronisation using NTP; implausible RTC or NTP times are not used
-* Secure transport over TLS/SSL (ESP32 only), using the [ISRG Root X1 certificate](https://crt.sh/?id=9314791)
-* Heartbeats: regular measurement and upload of timestamped measurement data with property `heartbeat`
-* No reboot when Wi-Fi or the server is unreachable: measurements are kept and sent later; Wi-Fi is retried with a growing pause
-* When activation keeps failing, the device forgets the Wi-Fi network and shows its provisioning QR code again
-* Wi-Fi reset via long button press
-* Example code
-* Presence Detection (with deploy-time onboarding of static Bluetooth MAC addresses to be counted)
-* And on [M5Stack CoreInk](https://github.com/m5stack/M5-CoreInk) only:
-  * provisioning QR code and the provisioning steps on the e-ink screen ("Koppelen", the same four steps as the app);
-  * after provisioning an overview of the latest measurements, Wi-Fi, battery and the last upload;
-  * a menu on the dial: Status, Batterij, Nu meten, Scherm verversen, Info, Wifi opnieuw, Herstarten (and Smartphones with presence detection);
-  * *Info*: an "Info? Scan!" QR code of the campaign's information page, from the server (for housemates and visitors);
-  * measuring at once after the power button, a reset or flashing, instead of waiting for the next interval;
-  * battery estimate with warnings before the battery runs out;
-  * run-time onboarding of smartphones to be counted, using the menu.
+* provisioning over Bluetooth Low Energy with the NeedForHeat app; provisioning QR code v2 (`NFH:` + Base32, CRC-8, 64-bit proof of possession);
+* choice of test or production server during provisioning (endpoint `nfh-config`, only host names from the built-in list), so one build serves both;
+* NTP time synchronisation; implausible clock or NTP times are not used;
+* uploads over TLS, checked against the ISRG Root X1 certificate;
+* no restart when Wi-Fi or the server is unreachable: measurements are kept and sent later; Wi-Fi is retried with growing pauses; when activation keeps failing the device forgets the Wi-Fi network and shows its QR code again;
+* presence detection by Bluetooth name requests to registered smartphones;
+* on the M5Stack CoreInk:
+  * the provisioning steps and QR code on the e-ink screen, then an overview of the latest measurements, Wi-Fi, battery, people present and the last upload;
+  * a device menu on the dial: Status, Batterij, Batterijpiep, Nu meten, Scherm verversen, Info (QR code of the campaign's information page), Wifi opnieuw, Herstarten, and Smartphones with presence detection;
+  * power-off between rounds on battery (real-time clock alarm), where the power button switches the module on and opens the menu; deep sleep on USB, where turning the dial opens the menu; holding the power button 10 s switches it off until the next press;
+  * battery estimate (state of charge and hours left) with warnings before the battery runs out.
 
-**Ready but not field tested:**
+**Ready, being field tested:**
 
-* Persistent buffering of measurement data on flash (partition `nfhbuf`, about 3 days on the living room module), surviving power loss
-* Over-the-Air (OTA) firmware updates
+* persistent buffering of measurements on flash (partition `nfhbuf`), surviving power loss;
+* on battery, uploads at the clock times of an upload interval (default every 3 hours), with retries after 1, 2, 4, 8 … rounds after a failure and thinning of a filling buffer; the device reports its intervals;
+* M5Stack BatteryBASE support;
+* Over-the-Air (OTA) firmware updates.
 
 **To-Do:** see [TODO.md](TODO.md).
 
