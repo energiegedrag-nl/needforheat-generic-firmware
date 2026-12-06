@@ -68,13 +68,15 @@ See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-f
   * the provisioning steps and QR code on the e-ink screen, then an overview of the latest measurements, Wi-Fi, battery, people present and the last upload;
   * a device menu on the dial: Status, Batterij, Batterijpiep, Nu meten, Scherm verversen, Info (QR code of the campaign's information page), Wifi opnieuw, Herstarten, and Smartphones with presence detection;
   * power-off between rounds on battery (real-time clock alarm), where the power button switches the module on and opens the menu; deep sleep on USB, where turning the dial opens the menu; holding the power button 10 s switches it off until the next press;
-  * battery estimate (state of charge and hours left) with warnings before the battery runs out.
+  * battery estimate (state of charge and hours left, with a use per hour learned on battery) with warnings before the battery runs out and an optional beep (*Batterijpiep*); battery icon with bars, a USB bolt, or a plus while a BatteryBASE charges.
+* built on ESP-IDF 6 (v3 line); settings kept in NVS namespace `nfh_storage` (copied once from the older `twomes_storage`, so a reflash keeps the pairing);
+* at a new firmware version the device reports `booted_fw` and its intervals, so the server knows them per device.
 
 **Ready, being field tested:**
 
 * persistent buffering of measurements on flash (partition `nfhbuf`), surviving power loss;
 * on battery, uploads at the clock times of an upload interval (default every 3 hours), with retries after 1, 2, 4, 8 … rounds after a failure and thinning of a filling buffer; the device reports its intervals;
-* M5Stack BatteryBASE support;
+* M5Stack BatteryBASE support: the firmware starts and stops the charge of the CoreInk's LiPo from the AAA cells, estimates what the cells have left (kind of cells from their resting voltage, charge counted from the measured current) and adds it to the hours left;
 * Over-the-Air (OTA) firmware updates.
 
 **To-Do:** see [TODO.md](TODO.md).
