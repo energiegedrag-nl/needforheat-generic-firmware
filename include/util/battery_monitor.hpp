@@ -57,6 +57,8 @@ namespace BatteryMonitor
 		double factor = 1.0;	 // measured use / modelled use, learned on battery
 		double lastVoltage = 0;	 // last stored resting voltage, to see it rise when charging
 		Level level = Level::Unknown;
+		int64_t chargeStart = 0; // a BatteryBASE charge started then (UTC s); 0: not charging
+		double chargeHours = -1; // hours left at chargeStart, counted down while it charges; -1: unknown
 	};
 
 	/** Result of one update. */
@@ -65,6 +67,7 @@ namespace BatteryMonitor
 		double voltage = 0;
 		double soc = -1; // 0..1; -1: unknown
 		bool usb = false;
+		bool charging = false; // a BatteryBASE charges the cell: not a resting voltage, and not mains power either
 		double hours = -1; // estimated hours left on battery; -1: unknown or on USB
 		double extraHours = -1; // part of hours from a BatteryBASE's cells; -1: none
 		Level level = Level::Unknown;
@@ -180,18 +183,31 @@ namespace BatteryMonitor
 	 * in the Brains4Buildings test), so the voltage alone cannot tell.
 	 * externalPower: the device knows it is powered or charged from outside: it tried to switch itself off and is still
 	 * running (USB holds the power switch on, also below 4.15 V: a laptop on 1-12-2026 read 3.98 to 4.11 V), or a
-	 * BatteryBASE is charging the cell. It wins over knownOnBattery: USB plugged in after an alarm start.
+	 * BatteryBASE charging is not external power (6-12-2026: counted as such, the module uploaded every round while the
+	 * cells charged it). It wins over knownOnBattery: USB plugged in after an alarm start.
 	 * extra_J: energy a BatteryBASE can still put into the cell (negative: no BatteryBASE); it adds to the hours left.
+	 * charging: a BatteryBASE charges the cell, so the voltage is not a resting one: nothing is learned from it, and the
+	 * hours left are those at the start of the charge (NoteChargeStart) counted down, since the energy only moves from
+	 * the cells into the cell. The device stays on battery: it switches off and uploads on its schedule.
 	 */
 	inline Reading Update(State &state, double voltage, int64_t now, const Model &model, bool &dirty,
-						  bool knownOnBattery = false, bool externalPower = false, double extra_J = -1)
+						  bool knownOnBattery = false, bool externalPower = false, double extra_J = -1,
+						  bool charging = false)
 	{
 		dirty = false;
 		Reading r;
 		r.voltage = voltage;
 		r.soc = SocFromVoltage(voltage);
-		r.usb = externalPower || (!knownOnBattery && OnUsb(voltage, state));
+		r.usb = externalPower || (!charging && !knownOnBattery && OnUsb(voltage, state));
 		r.bars = BarsFor(r.soc);
+
+		if (r.usb || !charging)
+		{
+			if (state.chargeStart != 0 || state.chargeHours >= 0)
+				dirty = true; // a charge ended (or USB took over)
+			state.chargeStart = 0;
+			state.chargeHours = -1;
+		}
 
 		if (r.usb)
 		{
@@ -200,6 +216,14 @@ namespace BatteryMonitor
 				dirty = true;
 			state.sampleSoc = -1; // learning starts again when the plug is pulled
 			state.sampleTime = 0;
+		}
+		else if (charging)
+		{
+			r.charging = true;
+			// Learning point kept: after the charge the voltage is higher, so learning starts again by itself.
+			if (state.chargeStart > 0 && state.chargeHours >= 0 && now >= state.chargeStart)
+				r.hours = std::max(0.0, state.chargeHours - (now - state.chargeStart) / 3600.0);
+			r.level = (state.level == Level::Usb || state.level == Level::Unknown) ? Level::Ok : state.level;
 		}
 		else
 		{
@@ -242,6 +266,16 @@ namespace BatteryMonitor
 		return r;
 	}
 
+	/**
+	 * A BatteryBASE charge starts now: keep the hours left from the last resting voltage (hoursAtStart, before the
+	 * charge started), so they can be counted down while it charges. Written to NVS by the caller (once per charge).
+	 */
+	inline void NoteChargeStart(State &state, int64_t now, double hoursAtStart)
+	{
+		state.chargeStart = now;
+		state.chargeHours = hoursAtStart;
+	}
+
 	/** "±18 u" or "±3 dagen", rounded so it does not suggest more precision than there is. */
 	inline std::string HoursText(double hours)
 	{
@@ -272,32 +306,49 @@ namespace BatteryMonitor
 		}
 	}
 
-	/** "4.02,1795000000,0.81,1.20,3" for NVS: lastVoltage, sampleTime, sampleSoc, factor, level. */
+	/**
+	 * "4.02,1795000000,0.81,1.20,3,0,-1.00" for NVS: lastVoltage, sampleTime, sampleSoc, factor, level, chargeStart,
+	 * chargeHours (the last two since 6-12-2026; Parse still takes the five-field form).
+	 */
 	inline std::string Serialize(const State &s)
 	{
-		char text[96];
-		std::snprintf(text, sizeof(text), "%.3f,%lld,%.4f,%.3f,%d", s.lastVoltage, static_cast<long long>(s.sampleTime),
-					  s.sampleSoc, s.factor, static_cast<int>(s.level));
+		char text[128];
+		std::snprintf(text, sizeof(text), "%.3f,%lld,%.4f,%.3f,%d,%lld,%.2f", s.lastVoltage,
+					  static_cast<long long>(s.sampleTime), s.sampleSoc, s.factor, static_cast<int>(s.level),
+					  static_cast<long long>(s.chargeStart), s.chargeHours);
 		return text;
 	}
 
 	/** Reads what Serialize wrote; false (and s unchanged) for anything else. */
 	inline bool Parse(const std::string &text, State &s)
 	{
-		double v, soc, factor;
-		long long t;
+		double v, soc, factor, chargeHours = -1;
+		long long t, chargeStart = 0;
 		int level;
 		int used = 0;
-		if (std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d%n", &v, &t, &soc, &factor, &level, &used) != 5 ||
-			used != static_cast<int>(text.size()))
+		const int n = std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d,%lld,%lf%n", &v, &t, &soc, &factor, &level,
+								  &chargeStart, &chargeHours, &used);
+		if (n != 7)
+		{
+			// The five-field form (before 6-12-2026): no charge noted.
+			used = 0;
+			chargeStart = 0;
+			chargeHours = -1;
+			if (std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d%n", &v, &t, &soc, &factor, &level, &used) != 5)
+				return false;
+		}
+		if (used != static_cast<int>(text.size()))
 			return false;
-		if (v < 0 || v > 5 || factor < MIN_FACTOR || factor > MAX_FACTOR || soc > 1 || level < 0 || level > static_cast<int>(Level::Empty))
+		if (v < 0 || v > 5 || factor < MIN_FACTOR || factor > MAX_FACTOR || soc > 1 || level < 0 || level > static_cast<int>(Level::Empty) ||
+			chargeStart < 0)
 			return false;
 		s.lastVoltage = v;
 		s.sampleTime = t;
 		s.sampleSoc = soc;
 		s.factor = factor;
 		s.level = static_cast<Level>(level);
+		s.chargeStart = chargeStart;
+		s.chargeHours = chargeHours;
 		return true;
 	}
 } // namespace BatteryMonitor

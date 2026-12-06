@@ -110,6 +110,33 @@ int main()
 		Check(!k.usb && k.hours > 100 && k.level == Level::Ok, "4.22 V woken by the RTC alarm: battery, days left");
 	}
 
+	// A BatteryBASE charge (6-12-2026: counted as USB, so the module uploaded every round): not external power, no
+	// learning from the charging voltage, the hours at its start counted down, cleared when it ends.
+	{
+		State b;
+		const int64_t t0 = 1795000000;
+		Reading before = Update(b, 3.95, t0, m, dirty, true, false, 50000);
+		Check(!before.usb && !before.charging && before.hours > 0, "on battery before the charge");
+		const double sampleSoc = b.sampleSoc;
+		const double factor = b.factor;
+		NoteChargeStart(b, t0, before.hours);
+		Reading c1 = Update(b, 4.10, t0 + 600, m, dirty, true, false, 49000, true);
+		Check(c1.charging && !c1.usb, "charging: not usb");
+		Check(Near(c1.hours, before.hours - 600 / 3600.0, 1e-9), "charging: counted down from the start");
+		Check(c1.level == before.level, "charging: level kept");
+		Reading c2 = Update(b, 4.13, t0 + 2 * 3600, m, dirty, false, false, 40000, true);
+		Check(!c2.usb && Near(c2.hours, before.hours - 2.0, 1e-9), "charging, not woken by the alarm, high voltage: still not usb");
+		Check(Near(b.sampleSoc, sampleSoc) && Near(b.factor, factor), "nothing learned while charging");
+		Reading after = Update(b, 4.10, t0 + 2 * 3600 + 600, m, dirty, true, false, 40000);
+		Check(!after.charging && b.chargeStart == 0 && b.chargeHours < 0 && dirty, "charge over: cleared and written");
+		State u;
+		NoteChargeStart(u, t0, 100);
+		Reading onUsb = Update(u, 4.10, t0 + 600, m, dirty, false, true, 40000, true);
+		Check(onUsb.usb && !onUsb.charging && u.chargeStart == 0, "USB wins over charging");
+		State unknown;
+		Check(Update(unknown, 4.10, t0, m, dirty, true, false, 40000, true).hours < 0, "charging without a noted start: unknown");
+	}
+
 	// Replay of the Brains4Buildings discharge (minutes after the start, voltage x 100; 29-8 to 3-9-2022, a living room
 	// module that switches off between rounds, 10-minute rounds; digitized from the report, every 2 hours).
 	{
@@ -231,6 +258,20 @@ int main()
 	Check(Near(b.lastVoltage, 3.912) && b.sampleTime == 1795000000 && Near(b.sampleSoc, 0.6512) &&
 			  Near(b.factor, 1.234) && b.level == Level::Day,
 		  "round trip");
+	// Since 6-12-2026 the charge is stored too; the five-field form still parses (no charge noted).
+	{
+		State d;
+		d.chargeStart = 1795003600;
+		d.chargeHours = 133.5;
+		State e;
+		Check(Parse(Serialize(d), e) && e.chargeStart == 1795003600 && Near(e.chargeHours, 133.5), "charge round trip");
+		State old;
+		old.chargeStart = 5;
+		Check(Parse("3.912,1795000000,0.6512,1.234,3", old) && old.chargeStart == 0 && old.chargeHours < 0 &&
+				  old.level == Level::Day,
+			  "five-field form: no charge");
+	}
+
 	State c;
 	Check(!Parse("", c) && !Parse("3.9,1,0.5,1.0", c) && !Parse("3.9,1,0.5,1.0,3x", c) && !Parse("3.9,1,0.5,99,3", c) && !Parse("3.9,1,0.5,0.01,3", c),
 		  "parse rejects garbage");
