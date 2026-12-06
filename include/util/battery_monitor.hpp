@@ -62,7 +62,9 @@ namespace BatteryMonitor
 		// No learning point before this time (UTC s): after USB or a BatteryBASE charge the resting voltage keeps
 		// falling for a while without any use (6-12-2026: 4.07 to 4.05 V in the first 2 h after USB, learned as about
 		// 5 times the model, so 290 h left became 61 h). -1: set on the next reading on battery; 0: no wait.
-		int64_t learnFrom = 0;
+		// A fresh state waits too: after an erase the first round may count as battery while the plug is still in or
+		// just pulled (device 8, 6-12-2026: a point at 4.12 V, 2 h later learned as 5.7 times the model).
+		int64_t learnFrom = -1;
 	};
 
 	constexpr int64_t SETTLE_S = 3 * 3600;		 // wait this long after USB or a charge before the first learning point
