@@ -1,0 +1,1914 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for the NeedForHeat generic firmware library.">
+      
+      
+      
+        <link rel="canonical" href="https://energiegedrag-nl.github.io/needforheat-generic-firmware/measuring/battery-life/">
+      
+      
+        <link rel="prev" href="../uploading/">
+      
+      
+        <link rel="next" href="../../testing/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Battery life and upload interval - needforheat-generic-firmware library documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#battery-life-and-upload-interval" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="needforheat-generic-firmware library documentation" class="md-header__button md-logo" aria-label="needforheat-generic-firmware library documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            needforheat-generic-firmware library documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Battery life and upload interval
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/energiegedrag-nl/needforheat-generic-firmware" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../starting/prerequisites/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Starting
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../measuring/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Measuring
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../testing/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Testing
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../provisioning/overview/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Provisioning
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../releasing/building/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Releasing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../deploying/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Deploying
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../documenting/manuals/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Documenting
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="needforheat-generic-firmware library documentation" class="md-nav__button md-logo" aria-label="needforheat-generic-firmware library documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    needforheat-generic-firmware library documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/energiegedrag-nl/needforheat-generic-firmware" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Starting
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Starting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../starting/prerequisites/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Prerequisites
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../starting/devcontainer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a devcontainer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../starting/new-project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the library in a new project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../starting/existing-project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the library in an existing project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measuring
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Measuring
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measuring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding measurements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scheduling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../running-tasks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurement tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../uploading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uploading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Battery life and upload interval
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Battery life and upload interval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-measured-basis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Measured basis
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-deliberate-buffering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Deliberate buffering
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provisioning
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Provisioning
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../provisioning/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../provisioning/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releasing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Releasing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releasing/building/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releasing/releasing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releasing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../deploying/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploying
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Deploying
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deploying/presence-detection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Presence detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deploying/without-cockpit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Without the Cockpit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Documenting
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Documenting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documenting/manuals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manuals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documenting/generic-library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    This documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-measured-basis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Measured basis
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-deliberate-buffering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Deliberate buffering
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="battery-life-and-upload-interval">Battery life and upload interval<a class="headerlink" href="#battery-life-and-upload-interval" title="Permanent link">&para;</a></h1>
+<p>How long an M5Stack CoreInk device runs on battery, and how much it gains when it uploads its buffered measurements
+every few hours instead of after every measurement round. Worked out for the two battery devices: the <strong>living room
+module</strong> (LRM: SCD41 CO₂ sensor and Bluetooth presence detection) and the <strong>P1 reader</strong> (CoreInk with a P1-BASE on a
+DSMR 2/3 meter, whose P1 port gives no power), each on the CoreInk's own LiPo and with a BatteryBASE.</p>
+<blockquote>
+<p>Status: <strong>calculation, not yet tested.</strong> Uploading less often than every round is not implemented yet; see
+<a href="https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md#batch">TODO.md</a>. The numbers
+below are estimates from measurements of 2022; check them with a power profiler on the current firmware.</p>
+</blockquote>
+<h2 id="1-measured-basis">1. Measured basis<a class="headerlink" href="#1-measured-basis" title="Permanent link">&para;</a></h2>
+<p>Tiemen Molenaar measured the CoreInk with a Nordic Power Profiler Kit at the LiPo (3.7 V) for his graduation project
+(Windesheim, research group Energy Transition, 2022). The boot and setup values are also the constants of the
+scheduler (<code>src/scheduler/platform_m5stack_coreink.cpp</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th style="text-align: right;">Current</th>
+<th style="text-align: right;">Duration</th>
+<th style="text-align: right;">Charge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Boot (power on to end of boot)</td>
+<td style="text-align: right;">45 mA</td>
+<td style="text-align: right;">1.52 s</td>
+<td style="text-align: right;">0.019 mAh</td>
+</tr>
+<tr>
+<td>Setup (end of boot to end of setup, Wi-Fi included)</td>
+<td style="text-align: right;">60 mA</td>
+<td style="text-align: right;">4.44 s</td>
+<td style="text-align: right;">0.074 mAh</td>
+</tr>
+<tr>
+<td>Active, Wi-Fi off</td>
+<td style="text-align: right;">33.7 mA</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td>Active, Wi-Fi on</td>
+<td style="text-align: right;">≈ 117 mA</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td>Upload over Wi-Fi (a few heartbeats)</td>
+<td style="text-align: right;">72–77 mA</td>
+<td style="text-align: right;">≈ 4.7 s</td>
+<td style="text-align: right;">≈ 0.10 mAh</td>
+</tr>
+<tr>
+<td>SCD41 single shot</td>
+<td style="text-align: right;">140 mA</td>
+<td style="text-align: right;">5.07 s</td>
+<td style="text-align: right;">0.20 mAh</td>
+</tr>
+<tr>
+<td>Light sleep</td>
+<td style="text-align: right;">3.1 mA</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td>Deep sleep</td>
+<td style="text-align: right;">2.66 mA</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td>Power off (RTC wakes it)</td>
+<td style="text-align: right;">0.6–1.0 µA</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table>
+<p>A field test of the living room module (Brains4Buildings, 29 August to 3 September 2022: SCD41, Bluetooth name
+requests, upload and screen update every 10 minutes) ran 128 hours from full to empty: 34 J/h, 0.42 mAh per round
+(<code>include/util/battery_monitor.hpp</code>). The model below reproduces that number.</p>
+<h2 id="2-model">2. Model<a class="headerlink" href="#2-model" title="Permanent link">&para;</a></h2>
+<p>Charge drawn from the LiPo per 10-minute round:</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th style="text-align: right;">LRM</th>
+<th style="text-align: right;">P1 reader</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wake-up: boot + setup without Wi-Fi</td>
+<td style="text-align: right;">0.038 mAh</td>
+<td style="text-align: right;">0.038 mAh</td>
+<td>setup without Wi-Fi assumed ≈ 2 s at 34 mA (not measured)</td>
+</tr>
+<tr>
+<td>Measurement task</td>
+<td style="text-align: right;">0.23 mAh</td>
+<td style="text-align: right;">0.09 mAh</td>
+<td>LRM: SCD41 0.20 + Bluetooth ≈ 0.03; P1: waiting for a DSMR 2/3 telegram (every 10 s) ≈ 7.5 s at 34 mA, plus the P1-BASE's own load ≈ 0.02 (needforheat-p1-base-hardware, simulation § 7)</td>
+</tr>
+<tr>
+<td>Upload in this round</td>
+<td style="text-align: right;">0.155 mAh</td>
+<td style="text-align: right;">0.155 mAh</td>
+<td>Wi-Fi start and connect ≈ 0.055 plus sending ≈ 0.10</td>
+</tr>
+<tr>
+<td>Upload of a batch (every <em>n</em> rounds)</td>
+<td style="text-align: right;">0.205 mAh</td>
+<td style="text-align: right;">0.205 mAh</td>
+<td>sending a larger batch ≈ 0.15 (an ESP32 board sent 380 heartbeats in 10 s at 52 mA, one in 4.6 s at 67 mA)</td>
+</tr>
+<tr>
+<td>Switched off between rounds</td>
+<td style="text-align: right;">0.024 mAh/day</td>
+<td style="text-align: right;">0.072 mAh/day</td>
+<td>1 µA; the P1-BASE adds the TP4056's reverse current (≤ 2 µA)</td>
+</tr>
+</tbody>
+</table>
+<p>Every round: LRM 0.038 + 0.23 + 0.155 = 0.42 mAh, as in the field test.</p>
+<p>Energy available, as charge into the LiPo:</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th style="text-align: right;">Usable</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CoreInk LiPo, 390 mAh</td>
+<td style="text-align: right;">331 mAh</td>
+<td>85 % usable, as in the battery monitor</td>
+</tr>
+<tr>
+<td>BatteryBASE with 3 × NiMH AAA 700 mAh (IKEA LADDA)</td>
+<td style="text-align: right;">+ 472 mAh</td>
+<td>3.6 V × 0.7 Ah × 90 % to 1.0 V per cell, × 77 % charge efficiency (boost 90 % × TP4056 85 %)</td>
+</tr>
+<tr>
+<td>BatteryBASE with 3 × alkaline AAA 1.5 V</td>
+<td style="text-align: right;">+ 749 mAh</td>
+<td>≈ 1000 mAh per cell at the ≈ 70 mA charge current, 1.2 V average, to 0.93 V per cell (BatteryBASE stops at 2.8 V), × 77 %</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-results">3. Results<a class="headerlink" href="#3-results" title="Permanent link">&para;</a></h2>
+<p>Days on one charge (one set of cells), measuring every 10 minutes, <strong>optimistic</strong> (setup without Wi-Fi costs 0.019 mAh,
+as assumed above) / <em>conservative</em> (setup costs the full 0.074 mAh in every round, Wi-Fi or not):</p>
+<p><strong>Living room module</strong></p>
+<table>
+<thead>
+<tr>
+<th>Upload</th>
+<th style="text-align: right;">Use per day</th>
+<th style="text-align: right;">LiPo only</th>
+<th style="text-align: right;">+ 3 × LADDA 700 mAh</th>
+<th style="text-align: right;">+ 3 × alkaline AAA</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>every round (now)</td>
+<td style="text-align: right;">61 mAh</td>
+<td style="text-align: right;">5.4</td>
+<td style="text-align: right;">13.2</td>
+<td style="text-align: right;">17.7</td>
+</tr>
+<tr>
+<td>every 3 hours</td>
+<td style="text-align: right;">40 / <em>48</em> mAh</td>
+<td style="text-align: right;">8.2 / <em>6.9</em></td>
+<td style="text-align: right;">20.0 / <em>16.8</em></td>
+<td style="text-align: right;">26.8 / <em>22.6</em></td>
+</tr>
+<tr>
+<td>every 6 hours</td>
+<td style="text-align: right;">39 / <em>47</em> mAh</td>
+<td style="text-align: right;">8.4 / <em>7.0</em></td>
+<td style="text-align: right;">20.4 / <em>17.0</em></td>
+<td style="text-align: right;">27.4 / <em>22.9</em></td>
+</tr>
+<tr>
+<td>every 12 hours</td>
+<td style="text-align: right;">39 / <em>47</em> mAh</td>
+<td style="text-align: right;">8.5 / <em>7.1</em></td>
+<td style="text-align: right;">20.6 / <em>17.2</em></td>
+<td style="text-align: right;">27.7 / <em>23.1</em></td>
+</tr>
+</tbody>
+</table>
+<p><strong>P1 reader (P1-BASE, DSMR 2/3 meter without P1 power)</strong></p>
+<table>
+<thead>
+<tr>
+<th>Upload</th>
+<th style="text-align: right;">Use per day</th>
+<th style="text-align: right;">LiPo only</th>
+<th style="text-align: right;">+ 3 × LADDA 700 mAh</th>
+<th style="text-align: right;">+ 3 × alkaline AAA</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>every round (now)</td>
+<td style="text-align: right;">41 mAh</td>
+<td style="text-align: right;">8.1</td>
+<td style="text-align: right;">19.7</td>
+<td style="text-align: right;">26.5</td>
+</tr>
+<tr>
+<td>every 3 hours</td>
+<td style="text-align: right;">20 / <em>28</em> mAh</td>
+<td style="text-align: right;">16.5 / <em>12.0</em></td>
+<td style="text-align: right;">39.9 / <em>29.1</em></td>
+<td style="text-align: right;">53.6 / <em>39.1</em></td>
+</tr>
+<tr>
+<td>every 6 hours</td>
+<td style="text-align: right;">19 / <em>27</em> mAh</td>
+<td style="text-align: right;">17.2 / <em>12.3</em></td>
+<td style="text-align: right;">41.6 / <em>29.7</em></td>
+<td style="text-align: right;">55.9 / <em>40.0</em></td>
+</tr>
+<tr>
+<td>every 12 hours</td>
+<td style="text-align: right;">19 / <em>27</em> mAh</td>
+<td style="text-align: right;">17.5 / <em>12.4</em></td>
+<td style="text-align: right;">42.5 / <em>30.1</em></td>
+<td style="text-align: right;">57.1 / <em>40.4</em></td>
+</tr>
+</tbody>
+</table>
+<p>On a DSMR 4/5 meter the P1-BASE charges the LiPo from the meter, so the battery does not limit the P1 reader there.</p>
+<p>What this shows:</p>
+<ul>
+<li><strong>Uploading every 3 hours takes almost all of the gain</strong>: the LRM lives about 1.5 times as long, the P1 reader
+  about twice as long. Going from 3 to 12 hours adds only 2–6 %, but doubles the data at risk and the delay.</li>
+<li>After that, the round itself dominates: the wake-up and, for the LRM, the SCD41 (0.20 mAh, half of a round). Further
+  gains come from measuring less often, a shorter SCD41 sequence, a shorter wait for the P1 telegram, or a cheaper
+  wake-up (setup without Wi-Fi: the difference between the optimistic and the conservative columns).</li>
+<li>The largest uncertainty is the cost of a wake-up without Wi-Fi with the current firmware; measure it first.</li>
+</ul>
+<h2 id="4-deliberate-buffering">4. Deliberate buffering<a class="headerlink" href="#4-deliberate-buffering" title="Permanent link">&para;</a></h2>
+<p>The firmware already keeps measurements that are not uploaded yet in a power-loss-safe ring log on flash (<code>FlashLog</code>
+on the data partition <code>nfhbuf</code>; the living room module has 128 KiB, about 3 days; without the partition it buffers in
+RAM). Uploading on purpose only every few hours builds on that:</p>
+<ul>
+<li><strong>Interval rule and configuration</strong>: upload interval = <em>n</em> × measurement interval, chosen per data source on the
+  server; designed in <a href="https://github.com/energiegedrag-nl/needforheat-server-api/blob/main/TODO.md#interval">needforheat-server-api TODO #interval</a>.
+  Until the server sends it, a build flag per device type is enough for a field test.</li>
+<li><strong>Buffer size</strong>: at least two upload intervals (a missed upload must not lose data): 24 hours for a 12-hour upload
+  interval, which the LRM's 128 KiB holds. The P1 reader has no <code>nfhbuf</code> partition yet (TODO #buffer, d).</li>
+<li><strong>Flash wear (load levelling)</strong>:</li>
+<li><em>Measurement log.</em> <code>FlashLog</code> is a ring of sectors, so its wear is levelled by design: each measurement is written
+    once and later marked consumed by clearing one bit, without an erase; a sector is erased only when the ring comes
+    round to it again. At ≈ 40 KiB a day in 128 KiB every sector is erased about once every 3 days, ≈ 120 times a year,
+    against ≥ 100 000 erase cycles of the flash. Buffering on purpose does not add writes: the same measurements are
+    written once either way.</li>
+<li><em>NVS.</em> What is written to NVS in <strong>every round</strong> (battery monitor state, scheduler and status values, upload
+    counters) is the part to watch: NVS levels wear over its pages, but every changed value is a new entry, and its
+    partition is small. Count the NVS writes per round, write only values that changed, and keep any new per-round
+    bookkeeping for batching (time of the last upload, pending count) in RAM or in the ring log, not in NVS. Estimate
+    the erase cycles per year of the NVS partition from that count.</li>
+<li><strong>Data at risk and timeliness</strong>: measurements reach the server up to one upload interval late. The <em>late</em> warning in
+  the Cockpit and the app must follow the upload interval (server-api #interval); the e-ink screen already shows the
+  number of pending measurements and the last upload.</li>
+<li><strong>Battery monitor</strong>: the hours-left estimate uses an energy model per device type (<code>SetBatteryUsePerHour</code>); set it
+  from this page for each device type and upload interval, and let the learned factor correct it.</li>
+<li><strong>Spread uploads</strong>: with batches, avoid that all devices upload at the same moment (TODO #upload).</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      License <a href="http://creativecommons.org/licenses/by/4.0">CC BY 4.0</a>, <a href="https://www.windesheim.nl/energietransitie">Research group Energy Transition, Windesheim University of Applied Sciences</a>
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.top", "navigation.tabs", "navigation.sections", "navigation.indexes", "content.code.annotate", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
