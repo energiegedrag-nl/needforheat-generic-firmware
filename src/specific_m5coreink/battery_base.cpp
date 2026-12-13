@@ -124,7 +124,7 @@ namespace M5CoreInkSpecific
             {
                 s_status.chemistry = s_cells.chemistry;
                 s_status.used_mAh = s_cells.used_mAh;
-                s_status.left_mAh = BatteryBase::Left_mAh(s_cells, s_status.cells_V);
+                s_status.left_mAh = BatteryBase::Left_mAh(s_cells);
             }
 
             void SaveCellsLocked()
@@ -180,14 +180,16 @@ namespace M5CoreInkSpecific
             // At rest (no charge running): other cells put in, or this set a little lower.
             if (!s_status.charging && s_status.cells_V > 0)
             {
-                bool newSet = s_cells.lowestRest_V < 0 ||
-                              s_status.cells_V >= s_cells.lowestRest_V + BatteryBase::CellsModel().newSetRise_V;
-                if (BatteryBase::OnRest(s_cells, s_status.cells_V))
+                time_t now = time(nullptr);
+                bool newSet = false;
+                if (BatteryBase::OnRest(s_cells, s_status.cells_V, now >= CLOCK_SET_AFTER ? static_cast<int64_t>(now) : 0,
+                                        BatteryBase::CellsModel(), &newSet))
                 {
                     SaveCellsLocked();
                     if (newSet)
-                        ESP_LOGI(TAG, "New cells: %s, %.3f V at rest.",
-                                 s_cells.chemistry == BatteryBase::Chemistry::Alkaline ? "alkaline" : "NiMH", s_status.cells_V);
+                        ESP_LOGI(TAG, "New cells: %s, %.3f V at rest, %.0f mAh expected.",
+                                 s_cells.chemistry == BatteryBase::Chemistry::Alkaline ? "alkaline" : "NiMH", s_status.cells_V,
+                                 BatteryBase::Capacity_mAh(s_cells));
                 }
             }
             UpdateCellsStatusLocked();
@@ -250,7 +252,7 @@ namespace M5CoreInkSpecific
             std::lock_guard<std::mutex> lock(s_mutex);
             if (!s_status.present || s_cells.lowestRest_V < 0)
                 return -1;
-            return BatteryBase::Left_J(s_cells, s_status.cells_V);
+            return BatteryBase::Left_J(s_cells);
         }
 
         Status GetStatus()
