@@ -319,14 +319,18 @@ namespace BatteryMonitor
 
 	/**
 	 * Footer text for a warning (at most 16 characters); empty when there is nothing to say. With a BatteryBASE
-	 * (extraHours >= 0) a warning means its cells are (nearly) empty too: new AAA cells help, as does USB.
+	 * (extraHours >= 0) a warning means its cells are (nearly) empty too: new AAA cells help, as does USB. Cells found
+	 * empty (extraHours 0) are no "AAA: nog": they give nothing more, so the warning asks to replace them at once.
 	 */
 	inline std::string FooterText(const Reading &r)
 	{
 		bool cells = r.extraHours >= 0;
+		bool cellsEmpty = cells && r.extraHours <= 0;
 		switch (r.level)
 		{
 		case Level::Day:
+			if (cellsEmpty)
+				return "vervang AAA " + HoursText(r.hours);
 			return (cells ? "AAA: nog " : "opladen: ") + HoursText(r.hours);
 		case Level::Today:
 			return (cells ? "vervang AAA " : "laad nu op: ") + HoursText(r.hours);

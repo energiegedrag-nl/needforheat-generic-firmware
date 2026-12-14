@@ -7,7 +7,16 @@
 //  2. counts the charge it delivered into the LiPo: the measured charge current between rounds (the ADS1115 reads the
 //     TP4056's PROG pin);
 //  3. left = what that kind of set gives in total (docs/measuring/battery-life.md § 2) minus what was counted; nothing
-//     once the cells at rest are below the level at which the firmware no longer starts a charge.
+//     once the set is EXHAUSTED (below).
+// A set is exhausted, and the firmware starts no more charges from it, at the first of:
+//  * a charge that stopped early: it ended while still at full current (above abortAbove_A at its last round) and the
+//    LiPo is not full (below fullAbove_V). That is U4 (TPS3840DL28) cutting the charge when the cells sag below 2.8 V
+//    under load. At rest the cells recover well above 3.0 V, so without this the firmware would start a new charge
+//    every round, each one cut again, and drain NiMH cells deep enough to reverse the weakest one;
+//  * a start (FORCE pulse) that gave no charge current: the same cut, at once;
+//  * a settled resting voltage below the empty level of the kind of cells: 3.30 V for NiMH (1.10 V per cell, a flat
+//    curve that only drops at the very end), 3.0 V for alkaline (Policy::cellsMin_V).
+// A charge that ends with the LiPo full clears it (a false alarm), and so do other cells (a new set).
 // Under a charge the cells sag (3.80 V at rest -> 3.58 V charging on 11-12-2026) and they recover for a day after it
 // (3.656 V ten minutes after, 3.725 V twelve hours later, about 3.80 V before the next charge). So:
 //  * only a SETTLED resting voltage (settle_s after a charge ended) moves the lowest resting voltage, which says when
@@ -50,6 +59,9 @@ namespace BatteryBase
 		double chargingAbove_A = Policy().chargingAbove_A;
 		double emptyBelow_V = Policy().cellsMin_V; // the firmware does not start a charge below this
 		int64_t settle_s = 60 * 60;	   // a resting voltage counts this long after a charge ended (the cells recover)
+		double nimhEmptyBelow_V = 3.30; // a NiMH set settled below this is empty (1.10 V per cell at rest)
+		double abortAbove_A = 0.040;	// a charge that ends while still above this was cut (normal ends: 29-35 mA)
+		double fullAbove_V = 4.10;		// LiPo resting voltage just after a normal charge (4.13 V measured, 7-13 Dec 2026)
 		double minLeftShare = 0.10;	   // counted past the capacity, not empty yet: at least this share of it left
 		double learnWeight = 0.5;	   // a set that gave more: move the capacity of its kind this far towards it
 		double maxCapacityFactor = 2;  // never learn more than this times the model capacity
@@ -67,7 +79,14 @@ namespace BatteryBase
 		int64_t chargeEndTime = 0;	// the first round that saw no charge after one ran (UTC s); 0: none since this set
 		double nimhCap_mAh = -1;	// learned capacity of a NiMH set (into the LiPo); -1: the model's
 		double alkalineCap_mAh = -1; // the same for alkaline cells
+		bool exhausted = false;		// the set is empty: no more charges from it (see the top of this file)
 	};
+
+	/** Settled resting voltage below which a set of this kind is empty. */
+	inline double EmptyBelow_V(Chemistry c, const CellsModel &m = CellsModel())
+	{
+		return c == Chemistry::NiMH ? m.nimhEmptyBelow_V : m.emptyBelow_V;
+	}
 
 	inline Chemistry ChemistryFromRest(double rest_V, const CellsModel &m = CellsModel())
 	{
@@ -136,6 +155,7 @@ namespace BatteryBase
 			s.lowestRest_V = rest_V;
 			s.lastRest_V = rest_V;
 			s.chargeEndTime = 0;
+			s.exhausted = false;
 			if (newSet)
 				*newSet = true;
 			return true;
@@ -151,7 +171,47 @@ namespace BatteryBase
 			s.lowestRest_V = rest_V;
 			changed = true;
 		}
+		if (!s.exhausted && s.lowestRest_V < EmptyBelow_V(s.chemistry, m))
+		{
+			s.exhausted = true;
+			changed = true;
+		}
 		return changed;
+	}
+
+	/**
+	 * At boot on battery, before deciding about a new charge: if a charge ran at the last count and is no longer
+	 * running, it ended since. lipo_V: the LiPo's resting voltage now. Ended at full current with the LiPo not full:
+	 * it was cut, the set is exhausted. Ended with the LiPo full: a normal end, which clears an earlier exhausted (a
+	 * false alarm). Call only when no charge runs now and not on external power (USB stops a charge too). Returns true
+	 * when the state changed.
+	 */
+	inline bool OnChargeEnded(CellsState &s, double lipo_V, const CellsModel &m = CellsModel())
+	{
+		if (s.lastChargeTime == 0 || lipo_V <= 0)
+			return false;
+		if (s.lastCharge_A > m.abortAbove_A && lipo_V < m.fullAbove_V)
+		{
+			if (s.exhausted)
+				return false;
+			s.exhausted = true;
+			return true;
+		}
+		if (lipo_V >= m.fullAbove_V && s.exhausted)
+		{
+			s.exhausted = false;
+			return true;
+		}
+		return false;
+	}
+
+	/** A start (FORCE pulse) that gave no charge current (a reading of 0, not a failed reading): exhausted. */
+	inline bool OnStartFailed(CellsState &s)
+	{
+		if (s.exhausted || s.lowestRest_V < 0)
+			return false;
+		s.exhausted = true;
+		return true;
 	}
 
 	/**
@@ -189,15 +249,15 @@ namespace BatteryBase
 	}
 
 	/**
-	 * Charge the cells can still put into the LiPo (mAh). 0 once a settled resting voltage (lowestRest_V) was below the
-	 * level at which no charge starts; a reading under load does not count. Counted past the capacity but not empty:
-	 * minLeftShare of it. -1: no set.
+	 * Charge the cells can still put into the LiPo (mAh). 0 once the set is exhausted (a cut charge, a failed start, or
+	 * a settled resting voltage below its kind's empty level); a reading under load does not count. Counted past the
+	 * capacity but not empty: minLeftShare of it. -1: no set.
 	 */
 	inline double Left_mAh(const CellsState &s, const CellsModel &m = CellsModel())
 	{
 		if (s.lowestRest_V < 0)
 			return -1;
-		if (s.lowestRest_V < m.emptyBelow_V)
+		if (s.exhausted || s.lowestRest_V < EmptyBelow_V(s.chemistry, m))
 			return 0;
 		double cap = Capacity_mAh(s, m);
 		return std::max(cap * m.minLeftShare, cap - s.used_mAh);
@@ -211,31 +271,40 @@ namespace BatteryBase
 	}
 
 	/**
-	 * "1,812.4,4.291,1796000000,0.0590,1796003600,520.0,-1.0,4.312" for NVS: chemistry, used mAh, lowest rest V, last
-	 * charge time, its current, charge end time, learned NiMH and alkaline capacity, previous rest V.
+	 * "1,812.4,4.291,1796000000,0.0590,1796003600,520.0,-1.0,4.312,0" for NVS: chemistry, used mAh, lowest rest V, last
+	 * charge time, its current, charge end time, learned NiMH and alkaline capacity, previous rest V, exhausted.
 	 */
 	inline std::string Serialize(const CellsState &s)
 	{
 		char text[128];
-		std::snprintf(text, sizeof(text), "%d,%.1f,%.3f,%lld,%.4f,%lld,%.1f,%.1f,%.3f", static_cast<int>(s.chemistry),
+		std::snprintf(text, sizeof(text), "%d,%.1f,%.3f,%lld,%.4f,%lld,%.1f,%.1f,%.3f,%d", static_cast<int>(s.chemistry),
 					  s.used_mAh, s.lowestRest_V, static_cast<long long>(s.lastChargeTime), s.lastCharge_A,
-					  static_cast<long long>(s.chargeEndTime), s.nimhCap_mAh, s.alkalineCap_mAh, s.lastRest_V);
+					  static_cast<long long>(s.chargeEndTime), s.nimhCap_mAh, s.alkalineCap_mAh, s.lastRest_V,
+					  s.exhausted ? 1 : 0);
 		return text;
 	}
 
 	/**
-	 * Reads what Serialize wrote, or its older five-field form (firmware before v2.0.0-rc.29: no charge end time, the
-	 * model's capacities); false (and s unchanged) for anything else.
+	 * Reads what Serialize wrote, or an older form: nine fields (v2.0.0-rc.29: not exhausted) or five (before rc.29: no
+	 * charge end time, the model's capacities); false (and s unchanged) for anything else.
 	 */
 	inline bool Parse(const std::string &text, CellsState &s)
 	{
-		int chemistry;
+		int chemistry, exhausted = 0;
 		double used, lowest, current, nimhCap = -1, alkalineCap = -1, lastRest = -1;
 		long long t, end = 0;
 		int consumed = 0;
-		int fields = std::sscanf(text.c_str(), "%d,%lf,%lf,%lld,%lf,%lld,%lf,%lf,%lf%n", &chemistry, &used, &lowest, &t,
+		int fields = std::sscanf(text.c_str(), "%d,%lf,%lf,%lld,%lf,%lld,%lf,%lf,%lf,%d%n", &chemistry, &used, &lowest,
+								 &t, &current, &end, &nimhCap, &alkalineCap, &lastRest, &exhausted, &consumed);
+		bool full = fields == 10 && consumed == static_cast<int>(text.size());
+		if (!full)
+		{
+			exhausted = 0;
+			consumed = 0;
+			fields = std::sscanf(text.c_str(), "%d,%lf,%lf,%lld,%lf,%lld,%lf,%lf,%lf%n", &chemistry, &used, &lowest, &t,
 								 &current, &end, &nimhCap, &alkalineCap, &lastRest, &consumed);
-		if (fields != 9 || consumed != static_cast<int>(text.size()))
+		}
+		if (!full && (fields != 9 || consumed != static_cast<int>(text.size())))
 		{
 			end = 0;
 			nimhCap = alkalineCap = lastRest = -1;
@@ -245,7 +314,8 @@ namespace BatteryBase
 				return false;
 		}
 		if (chemistry < 0 || chemistry > static_cast<int>(Chemistry::Alkaline) || used < 0 || lowest > 10 || t < 0 ||
-			current < 0 || current > 1 || end < 0 || nimhCap > 10000 || alkalineCap > 10000 || lastRest > 10)
+			current < 0 || current > 1 || end < 0 || nimhCap > 10000 || alkalineCap > 10000 || lastRest > 10 ||
+			exhausted < 0 || exhausted > 1)
 			return false;
 		s.chemistry = static_cast<Chemistry>(chemistry);
 		s.used_mAh = used;
@@ -256,6 +326,7 @@ namespace BatteryBase
 		s.nimhCap_mAh = nimhCap > 0 ? nimhCap : -1;
 		s.alkalineCap_mAh = alkalineCap > 0 ? alkalineCap : -1;
 		s.lastRest_V = lastRest > 0 ? lastRest : -1;
+		s.exhausted = exhausted == 1;
 		return true;
 	}
 } // namespace BatteryBase

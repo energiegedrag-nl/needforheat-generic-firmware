@@ -27,6 +27,7 @@ namespace M5CoreInkSpecific
             BatteryBase::Chemistry chemistry = BatteryBase::Chemistry::Unknown; // of the cells now in (kept in NVS)
             double used_mAh = 0;   // charge counted into the LiPo from these cells
             double left_mAh = -1;  // what they can still give; -1: unknown
+            bool cellsEmpty = false; // the set is empty: no more charges from it, the screen says "AAA leeg"
         };
 
         /**

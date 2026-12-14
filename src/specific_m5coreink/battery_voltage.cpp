@@ -174,9 +174,17 @@ namespace M5CoreInkSpecific
         }
         if (bbase)
         {
+            const bool emptyBefore = BatteryBaseDriver::GetStatus().cellsEmpty;
             BatteryBaseDriver::Act(voltage, usb);
             if (!bbaseCharging && BatteryBaseDriver::GetStatus().charging)
                 NoteChargeStarted();
+            if (BatteryBaseDriver::GetStatus().cellsEmpty != emptyBefore)
+            {
+                // Act found the cells empty (a cut charge, a failed start) or full after all: the hours left of this
+                // boot's reading still counted them. Same voltage and time again: no new learning point.
+                std::lock_guard<std::mutex> lock(s_mutex);
+                UpdateLocked(voltage);
+            }
         }
     }
 

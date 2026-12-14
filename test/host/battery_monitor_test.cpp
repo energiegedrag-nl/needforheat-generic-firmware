@@ -263,8 +263,10 @@ int main()
 		Reading day;
 		day.level = Level::Day;
 		day.hours = 18;
-		day.extraHours = 0;
+		day.extraHours = 4;
 		Check(FooterText(day) == "AAA: nog ±18 u", "footer day with cells");
+		day.extraHours = 0;
+		Check(FooterText(day) == "vervang AAA ±18 u", "footer day with empty cells: replace them, not \"AAA: nog\"");
 		day.level = Level::Today;
 		day.hours = 5;
 		Check(FooterText(day) == "vervang AAA ±5 u", "footer today with cells");

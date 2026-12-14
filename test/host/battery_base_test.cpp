@@ -37,6 +37,65 @@ int main()
 	Check(Decide(3.90, 4.2, 0.0, true) == Action::Inhibit, "external power: inhibit");
 	Check(Decide(3.90, 4.2, 0.055, true) == Action::Inhibit, "external power stops a running charge");
 	Check(Decide(0, 4.2, 0.0, false) == Action::None, "no LiPo reading: nothing");
+	Check(Decide(3.90, 3.40, 0.0, false, true) == Action::None, "set exhausted: no start, though the cells recovered at rest");
+	Check(Decide(3.90, 3.40, 0.0, true, true) == Action::Inhibit, "set exhausted, on USB: still inhibit");
+
+	// Cells exhausted: a charge cut by U4, a failed start, a NiMH set settled below 3.30 V (device 8's LADDA set, the
+	// end expected around 17-12-2026: rest before a charge 3.947 -> 3.740 V over five charges, under a charge 3.72 -> 3.49 V).
+	{
+		const int64_t t0 = 1796000000;
+		CellsState s;
+		OnRest(s, 3.67, t0);
+		s.used_mAh = 521;
+		CountCharge(s, 0.060, t0 + 600); // a charge starts
+		CellsState cut = s;
+		Check(OnChargeEnded(cut, 3.98) && cut.exhausted && Near(Left_mAh(cut), 0) && Near(Left_J(cut), 0),
+			  "ended at 60 mA with the LiPo at 3.98 V: cut by U4, set empty");
+		Check(!OnChargeEnded(cut, 3.98), "the same again: no change (no NVS write)");
+		Check(Decide(3.98, 3.45, 0.0, false, cut.exhausted) == Action::None, "and no new start next round");
+
+		CellsState normal = s;
+		CountCharge(normal, 0.030, t0 + 7200); // tapering towards the end
+		Check(!OnChargeEnded(normal, 4.13) && !normal.exhausted && Left_mAh(normal) > 0,
+			  "ended at 30 mA with the LiPo at 4.13 V: a normal end");
+		CellsState late = normal;
+		Check(!OnChargeEnded(late, 4.02) && !late.exhausted,
+			  "cut late, near the end (30 mA): not seen, the next charge is cut earlier (no false alarm)");
+		CellsState full = s;
+		CountCharge(full, 0.060, t0 + 1200);
+		Check(!OnChargeEnded(full, 4.12) && !full.exhausted, "ended at 60 mA but the LiPo full: not cut");
+
+		CellsState none;
+		OnRest(none, 3.67, t0);
+		Check(!OnChargeEnded(none, 3.98), "no charge ran: nothing ended");
+
+		CellsState alarm = cut; // a false alarm: U3 (LiPo below 3.5 V) starts a charge in hardware, and it completes
+		CountCharge(alarm, 0.030, t0 + 3 * 86400);
+		Check(OnChargeEnded(alarm, 4.13) && !alarm.exhausted && Left_mAh(alarm) > 0,
+			  "a charge that ends with the LiPo full clears exhausted");
+
+		CellsState fail;
+		OnRest(fail, 3.40, t0);
+		Check(OnStartFailed(fail) && fail.exhausted && Near(Left_mAh(fail), 0), "a start without current: empty");
+		Check(!OnStartFailed(fail), "again: no change");
+		CellsState noSet;
+		Check(!OnStartFailed(noSet) && !noSet.exhausted, "no set seen yet: nothing to mark");
+
+		bool newSet = false;
+		Check(OnRest(fail, 4.38, t0 + 600, CellsModel(), &newSet) && newSet && !fail.exhausted && Left_mAh(fail) > 0,
+			  "new cells clear exhausted");
+
+		CellsState nimh;
+		OnRest(nimh, 3.40, t0);
+		Check(!nimh.exhausted && Left_mAh(nimh) > 0, "NiMH at 3.40 V: not empty");
+		Check(OnRest(nimh, 3.28, t0 + 600) && nimh.exhausted && Near(Left_mAh(nimh), 0),
+			  "NiMH settled below 3.30 V (1.10 V per cell): empty");
+		CellsState alk;
+		OnRest(alk, 4.70, t0);
+		alk.lowestRest_V = alk.lastRest_V = 3.30;
+		OnRest(alk, 3.20, t0 + 600);
+		Check(!alk.exhausted && Left_mAh(alk) > 0, "alkaline at 3.20 V: not empty yet (below 3.0 V)");
+	}
 
 	// Cells: a new set and its kind.
 	{
@@ -99,9 +158,10 @@ int main()
 		Check(!anyNew && Near(s.used_mAh, 263), "recovering +0.147 V over 30 h is not a new set");
 		Check(Near(Left_mAh(s), 472 - 263), "count kept");
 
-		// Near the end: under a charge below 3.0 V, at rest above it.
+		// Near the end of an alkaline set (empty below 3.0 V at rest): under a charge below 3.0 V, at rest above it.
 		CellsState e;
 		OnRest(e, 3.30, t0);
+		e.chemistry = Chemistry::Alkaline;
 		e.used_mAh = 450;
 		CountCharge(e, 0.060, t0 + 600);
 		CountCharge(e, 0.0007, t0 + 1200);
@@ -183,6 +243,16 @@ int main()
 				  r.chargeEndTime == 1796003600 && Near(r.nimhCap_mAh, 516) && r.alkalineCap_mAh == -1 &&
 				  Near(r.lastRest_V, 4.601),
 			  "serialize and parse");
+		Check(!r.exhausted, "not exhausted");
+		s.exhausted = true;
+		Check(Parse(Serialize(s), r) && r.exhausted, "exhausted is kept");
+		CellsState rc29;
+		Check(Parse("1,440.2,3.569,0,0.0000,1797000000,-1.0,-1.0,3.660", rc29) && !rc29.exhausted &&
+				  Near(rc29.used_mAh, 440.2) && rc29.chargeEndTime == 1797000000 && Near(rc29.lastRest_V, 3.660),
+			  "the nine-field form of rc.29 (device 8) still reads, not exhausted");
+		CellsState bad;
+		Check(!Parse("1,440.2,3.569,0,0.0000,1797000000,-1.0,-1.0,3.660,2", bad) && bad.lowestRest_V == -1,
+			  "exhausted other than 0 or 1 is refused");
 		CellsState old;
 		Check(Parse("1,351.2,3.656,0,0.0000", old) && old.chemistry == Chemistry::NiMH && Near(old.used_mAh, 351.2) &&
 				  Near(old.lowestRest_V, 3.656) && old.chargeEndTime == 0 && old.nimhCap_mAh == -1 && old.lastRest_V == -1,

@@ -2164,6 +2164,12 @@ namespace GenericESP32Firmware
             status.footerLeft = batteryWarning;
             status.footerRight.clear(); // the warning gets the whole footer
         }
+        else if (status.footerRight.empty() && M5CoreInkSpecific::BatteryBaseDriver::GetStatus().cellsEmpty)
+        {
+            // The BatteryBASE's cells are empty but the LiPo still lasts more than a day: a quiet hint, days before
+            // the warning above, so there is time to buy cells. No beep, no full screen.
+            status.footerRight = "AAA leeg";
+        }
         if (status.footerLeft.empty())
         {
             auto pending = SecureUpload::PersistentStore::GetInstance().Pending();
