@@ -74,31 +74,66 @@ int main()
 	bool dirty = false;
 	Reading r = Update(st, 4.19, 1000, m, dirty);
 	Check(r.usb && r.level == Level::Usb && dirty, "update on usb");
+	Check(st.learnFrom == -1, "on usb: learning waits for the plug to be pulled");
 	r = Update(st, 4.10, 2000, m, dirty); // plug pulled: below 4.12 and not rising
-	Check(!r.usb && r.level == Level::Ok && st.sampleTime == 2000 && dirty, "plug pulled: learning starts");
+	Check(!r.usb && r.level == Level::Ok && r.hours > 0 && dirty, "plug pulled: on battery");
+	Check(st.learnFrom == 2000 + SETTLE_S && st.sampleSoc < 0, "plug pulled: no learning point while it settles");
+	r = Update(st, 4.08, 2000 + SETTLE_S - 600, m, dirty);
+	Check(st.sampleSoc < 0 && Near(st.factor, 1.0), "still settling");
+	const int64_t t0 = 2000 + SETTLE_S;
+	r = Update(st, 4.07, t0, m, dirty);
+	Check(st.sampleTime == t0 && dirty, "settled: learning starts");
 	double soc0 = st.sampleSoc;
-	r = Update(st, 4.095, 2000 + 600, m, dirty);
-	Check(st.sampleTime == 2000 && Near(st.factor, 1.0), "too soon to learn");
-	// 12 hours later the charge dropped from 0.88 to 0.78, close to the model: a smoothed step.
-	r = Update(st, 4.01, 2000 + 12 * 3600, m, dirty);
-	double soc1 = SocFromVoltage(4.01);
+	r = Update(st, 4.065, t0 + 600, m, dirty);
+	Check(st.sampleTime == t0 && Near(st.factor, 1.0), "too soon to learn");
+	// 12 hours later the charge dropped from 0.84 to 0.75, close to the model: a smoothed step.
+	r = Update(st, 3.99, t0 + 12 * 3600, m, dirty);
+	double soc1 = SocFromVoltage(3.99);
 	double ratio = (soc0 - soc1) * m.capacity_J * m.usable / 12.0 / m.perHour_J;
 	Check(ratio > 0.5 && ratio < 2 && Near(st.factor, 0.7 + 0.3 * ratio, 1e-9), "factor learned (smoothed)");
-	Check(st.sampleTime == 2000 + 12 * 3600 && Near(st.sampleSoc, soc1), "new learning point");
+	Check(st.sampleTime == t0 + 12 * 3600 && Near(st.sampleSoc, soc1), "new learning point");
 	Check(dirty, "learning step is written");
 	Check(Near(r.hours, HoursLeft(soc1, m, st.factor)), "hours use the factor");
-	r = Update(st, 4.009, 2000 + 12 * 3600 + 600, m, dirty);
+	r = Update(st, 3.989, t0 + 12 * 3600 + 600, m, dirty);
 	Check(!dirty, "unchanged reading is not written (spares the flash)");
 	double learned = st.factor;
-	r = Update(st, 4.18, 2000 + 13 * 3600, m, dirty);
+	r = Update(st, 4.18, t0 + 13 * 3600, m, dirty);
 	Check(r.usb && st.sampleSoc < 0 && Near(st.factor, learned), "usb again: learning point dropped, factor kept");
 
-	// A device that uses far more than modelled (one that does not switch off) learns it in one step.
+	// Device 7 on 6-12-2026: after USB the voltage fell from 4.07 to 4.05 V in 2 h without that use. Learned at once
+	// that read as about 5 times the model (290 h left became 61 h); now nothing is learned while it settles.
+	{
+		State d;
+		const int64_t u = 1796000000;
+		Update(d, 4.16, u, m, dirty, false, true); // on USB (flash, pairing)
+		Update(d, 4.10, u + 600, m, dirty, true);  // plug pulled, woken by the alarm
+		Update(d, 4.07, u + 1200, m, dirty, true);
+		Update(d, 4.00, u + 2 * 3600 + 1200, m, dirty, true); // the surface charge gone: 0.10 less in 2 h
+		Check(Near(d.factor, 1.0) && d.sampleSoc < 0, "settling after USB is not learned as use");
+	}
+
+	// A fresh state (after an erase) waits too: device 8 on 6-12-2026 took a point at 4.12 V in its first round.
+	{
+		State e;
+		Update(e, 4.12, 1796000000, m, dirty, true);
+		Check(e.learnFrom == 1796000000 + SETTLE_S && e.sampleSoc < 0, "fresh state: learning waits to settle");
+		Update(e, 4.05, 1796000000 + 2 * 3600, m, dirty, true);
+		Check(Near(e.factor, 1.0), "fresh state: settling not learned");
+	}
+
+	// A device that uses far more than modelled (one that does not switch off) learns it in one step, given 6 hours.
+	// (learnFrom 0: settled already.)
 	{
 		State high;
+		high.learnFrom = 0;
 		Update(high, 4.05, 1000, m, dirty);			   // 0.81
-		Update(high, 3.95, 1000 + 2 * 3600, m, dirty); // 0.68 after 2 h: about 290 J/h
+		Update(high, 3.82, 1000 + 6 * 3600, m, dirty); // 0.43 after 6 h: about 280 J/h
 		Check(high.factor > 5, "far-off model corrected at once");
+		State shortHigh;
+		shortHigh.learnFrom = 0;
+		Update(shortHigh, 4.05, 1000, m, dirty);			// 0.81
+		Update(shortHigh, 3.95, 1000 + 2 * 3600, m, dirty); // 0.68 after 2 h: about 290 J/h
+		Check(shortHigh.factor > 1.5 && shortHigh.factor < 4, "far off after only 2 h: a smoothed step");
 	}
 
 	// A full cell on battery reads above the USB threshold; after a wake-up by the RTC alarm it is known to be battery.
@@ -129,6 +164,7 @@ int main()
 		Check(Near(b.sampleSoc, sampleSoc) && Near(b.factor, factor), "nothing learned while charging");
 		Reading after = Update(b, 4.10, t0 + 2 * 3600 + 600, m, dirty, true, false, 40000);
 		Check(!after.charging && b.chargeStart == 0 && b.chargeHours < 0 && dirty, "charge over: cleared and written");
+		Check(b.learnFrom == t0 + 2 * 3600 + 600 + SETTLE_S && b.sampleSoc < 0, "charge over: learning waits to settle");
 		State u;
 		NoteChargeStart(u, t0, 100);
 		Reading onUsb = Update(u, 4.10, t0 + 600, m, dirty, false, true, 40000, true);
@@ -268,8 +304,16 @@ int main()
 		State old;
 		old.chargeStart = 5;
 		Check(Parse("3.912,1795000000,0.6512,1.234,3", old) && old.chargeStart == 0 && old.chargeHours < 0 &&
-				  old.level == Level::Day,
-			  "five-field form: no charge");
+				  old.level == Level::Day && old.learnFrom == -1,
+			  "five-field form: no charge, learning waits");
+		State seven;
+		Check(Parse("3.912,1795000000,0.6512,1.234,3,1795003600,133.50", seven) && seven.chargeStart == 1795003600 &&
+				  seven.learnFrom == -1,
+			  "seven-field form: learning waits");
+		State f;
+		f.learnFrom = 1795010800;
+		State g;
+		Check(Parse(Serialize(f), g) && g.learnFrom == 1795010800, "learnFrom round trip");
 	}
 
 	State c;
