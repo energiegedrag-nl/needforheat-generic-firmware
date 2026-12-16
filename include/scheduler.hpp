@@ -114,7 +114,8 @@ namespace Scheduler
 	/**
 	 * Get the current task time.
 	 *
-	 * This is the time when this task interval was started.
+	 * This is the time when this task interval was started: the whole minute for a round at its scheduled time, the
+	 * second it started for a round run at once (a start by hand, "Nu meten", RunAll()).
 	 *
 	 * @returns the currentTaskTime.
 	 */
