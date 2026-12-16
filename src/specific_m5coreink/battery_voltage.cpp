@@ -144,6 +144,9 @@ namespace M5CoreInkSpecific
         {
             std::lock_guard<std::mutex> lock(s_mutex);
             s_bbaseCharging = true;
+            // This boot's reading is the screen's too: show the charge icon from this round on, not only from the next
+            // (16-12-2026: the header still showed bars in the round the charge started).
+            s_reading.charging = true;
             time_t now = time(nullptr);
             if (now < 1704067200 || !s_haveReading || s_reading.usb)
                 return; // no clock yet, or no resting reading to start from: the hours stay unknown while it charges
@@ -174,9 +177,17 @@ namespace M5CoreInkSpecific
         }
         if (bbase)
         {
+            const bool emptyBefore = BatteryBaseDriver::GetStatus().cellsEmpty;
             BatteryBaseDriver::Act(voltage, usb);
             if (!bbaseCharging && BatteryBaseDriver::GetStatus().charging)
                 NoteChargeStarted();
+            if (BatteryBaseDriver::GetStatus().cellsEmpty != emptyBefore)
+            {
+                // Act found the cells empty (a cut charge, a failed start) or full after all: the hours left of this
+                // boot's reading still counted them. Same voltage and time again: no new learning point.
+                std::lock_guard<std::mutex> lock(s_mutex);
+                UpdateLocked(voltage);
+            }
         }
     }
 

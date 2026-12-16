@@ -125,6 +125,7 @@ namespace M5CoreInkSpecific
                 s_status.chemistry = s_cells.chemistry;
                 s_status.used_mAh = s_cells.used_mAh;
                 s_status.left_mAh = BatteryBase::Left_mAh(s_cells);
+                s_status.cellsEmpty = s_status.left_mAh == 0;
             }
 
             void SaveCellsLocked()
@@ -204,7 +205,19 @@ namespace M5CoreInkSpecific
             std::lock_guard<std::mutex> lock(s_mutex);
             if (!s_status.present)
                 return;
-            BatteryBase::Action action = BatteryBase::Decide(lipo_V, s_status.cells_V, s_status.charge_A, externalPower);
+            // A charge that ran at the last round and has ended since: cut by U4 (the cells are empty) or a normal end.
+            if (!externalPower && !s_status.charging && BatteryBase::OnChargeEnded(s_cells, lipo_V))
+            {
+                SaveCellsLocked();
+                UpdateCellsStatusLocked();
+                if (s_cells.exhausted)
+                    ESP_LOGW(TAG, "The last charge stopped at %.1f mA with the LiPo at %.2f V: cells empty, no more charges.",
+                             s_cells.lastCharge_A * 1000, lipo_V);
+                else
+                    ESP_LOGI(TAG, "The last charge ended with the LiPo full (%.2f V): the cells are not empty after all.", lipo_V);
+            }
+            BatteryBase::Action action =
+                BatteryBase::Decide(lipo_V, s_status.cells_V, s_status.charge_A, externalPower, s_cells.exhausted);
             switch (action)
             {
             case BatteryBase::Action::Inhibit:
@@ -233,6 +246,13 @@ namespace M5CoreInkSpecific
                 {
                     s_status.forceFailed = true;
                     ESP_LOGW(TAG, "No charge current after FORCE.");
+                    // A reading of no current (not a failed reading): the cells sag below U4's 2.8 V at once.
+                    if (s_status.charge_A >= 0 && BatteryBase::OnStartFailed(s_cells))
+                    {
+                        SaveCellsLocked();
+                        UpdateCellsStatusLocked();
+                        ESP_LOGW(TAG, "Cells empty: no more charges until other cells are put in.");
+                    }
                 }
                 break;
             case BatteryBase::Action::None:

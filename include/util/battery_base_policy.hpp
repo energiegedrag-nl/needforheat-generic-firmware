@@ -38,14 +38,18 @@ namespace BatteryBase
 
 	/**
 	 * lipo_V: the LiPo's resting voltage (CoreInk ADC, at boot before Wi-Fi). cells_V: the three cells in series.
-	 * charge_A: the charge current now. externalPower: USB (or another charger) feeds the CoreInk.
+	 * charge_A: the charge current now. externalPower: USB (or another charger) feeds the CoreInk. cellsEmpty: the
+	 * cell estimate found the set empty (battery_base_cells.hpp, Exhausted): no more starts until other cells are in.
 	 */
-	inline Action Decide(double lipo_V, double cells_V, double charge_A, bool externalPower, const Policy &p = Policy())
+	inline Action Decide(double lipo_V, double cells_V, double charge_A, bool externalPower, bool cellsEmpty = false,
+						 const Policy &p = Policy())
 	{
 		if (externalPower)
 			return Action::Inhibit;
 		if (charge_A > p.chargingAbove_A)
 			return Action::None; // already charging
+		if (cellsEmpty)
+			return Action::None; // each start would stop again at once (U4, 2.8 V under load) and drain the cells deeper
 		if (lipo_V > 0 && lipo_V < p.startBelow_V && cells_V >= p.cellsMin_V)
 			return Action::Start;
 		return Action::None;
