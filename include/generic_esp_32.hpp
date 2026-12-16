@@ -99,6 +99,18 @@ namespace GenericESP32Firmware
      */
     bool UploadDueThisRound(time_t roundTime);
 
+    /**
+     * Run condition of the time sync task: once per start in a round with Wi-Fi (on battery an upload round), and on
+     * battery at most once every 23 hours (the RTC keeps the time between rounds).
+     */
+    bool TimeSyncDueThisRound(time_t roundTime);
+
+    /**
+     * The correction (s, positive: the clock was behind) of the last NTP sync that was not reported yet, as property
+     * clock_skew__s; false when there is none. Clears it.
+     */
+    bool TakeClockSkew(double &skew_s);
+
     /** The upload task tried to upload: keep the result for the retry backoff (NVS). */
     void RecordUploadAttempt(bool success);
 

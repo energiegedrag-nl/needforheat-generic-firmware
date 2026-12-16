@@ -25,6 +25,7 @@
 #include <mutex>
 
 #include <esp_timer.h>
+#include <sys/time.h>
 #include <vector>
 
 #include <util/error.hpp>
@@ -788,12 +789,41 @@ namespace GenericESP32Firmware
             tzset();
         }
 
+        // Clock skew (TODO #skew): the clock as it would read without the sync is the wall time at the last
+        // reference plus the monotonic time since; the sync's new time minus that is how far it was corrected.
+        constexpr const char *NVS_KEY_NTP_AT = "ntp_at";          // UTC s of the last NTP sync
+        constexpr const char *NVS_KEY_CLOCK_SKEW = "clk_skew_ms"; // correction of the last sync, not reported yet
+        constexpr time_t TIME_SYNC_EVERY_S = 23 * 60 * 60;       // on battery: at the first upload round after this
+        int64_t s_skewRefWall_us = 0; // wall clock at the reference (0: not set or not valid)
+        int64_t s_skewRefMono_us = 0; // esp_timer at the reference
+
+        void SetSkewReference(int64_t wall_us)
+        {
+            s_skewRefMono_us = esp_timer_get_time();
+            // Only a clock that was set (from the RTC or an earlier sync) has a skew; 1970 is no reading.
+            s_skewRefWall_us = wall_us >= static_cast<int64_t>(1704067200) * 1000000 ? wall_us : 0;
+        }
+
         /**
          * Callback that is called when a timesync event happens.
          */
         void TimeSyncNotificationCallback(struct timeval *tv)
         {
             ESP_LOGI(TAG, "Time sync event notification received. The current time is: %s", ctime(&tv->tv_sec));
+
+            const int64_t synced_us = static_cast<int64_t>(tv->tv_sec) * 1000000 + tv->tv_usec;
+            if (s_skewRefWall_us != 0)
+            {
+                const int64_t expected_us = s_skewRefWall_us + (esp_timer_get_time() - s_skewRefMono_us);
+                const int64_t skew_ms = (synced_us - expected_us) / 1000;
+                if (skew_ms > INT32_MIN && skew_ms < INT32_MAX)
+                {
+                    NVS::Set(NVS_NAMESPACE, NVS_KEY_CLOCK_SKEW, static_cast<int32_t>(skew_ms));
+                    ESP_LOGI(TAG, "Clock corrected by %.3f s.", static_cast<double>(skew_ms) / 1000.0);
+                }
+            }
+            SetSkewReference(synced_us); // on mains SNTP syncs again every hour: the next skew counts from here
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_NTP_AT, static_cast<uint32_t>(tv->tv_sec));
 
 #ifdef M5STACK_COREINK
             // Update the RTC time.
@@ -1604,6 +1634,11 @@ namespace GenericESP32Firmware
             return;
 
         ESP_LOGD(TAG, "Initializing SNTP.");
+        {
+            struct timeval before = {};
+            gettimeofday(&before, nullptr);
+            SetSkewReference(static_cast<int64_t>(before.tv_sec) * 1000000 + before.tv_usec);
+        }
 
         esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
         esp_sntp_setservername(0, "pool.ntp.org");
@@ -1680,6 +1715,31 @@ namespace GenericESP32Firmware
     {
         return UploadPolicy::EffectiveUploadInterval(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S,
                                                       Scheduler::ShortestInterval());
+    }
+
+    bool TimeSyncDueThisRound(time_t roundTime)
+    {
+        if (esp_sntp_enabled())
+            return false; // synced this start already; SNTP itself syncs again every hour while the device stays on
+        // Only in a round with Wi-Fi: on battery that is an upload round. At a fixed 00:00 UTC (the interval it had)
+        // the round had no Wi-Fi on battery, so the clock was never synced there and the sync waited 20 s for nothing.
+        if (!Scheduler::RunsThisRound(GenericTasks::UPLOAD_TASK_NAME, roundTime))
+            return false;
+        uint32_t last = 0;
+        if (NVS::Get(NVS_NAMESPACE, NVS_KEY_NTP_AT, last) != ESP_OK || last == 0)
+            return true;
+        const time_t now = roundTime > 0 ? roundTime : time(nullptr);
+        return now < static_cast<time_t>(last) || now - static_cast<time_t>(last) >= TIME_SYNC_EVERY_S;
+    }
+
+    bool TakeClockSkew(double &skew_s)
+    {
+        int32_t skew_ms = 0;
+        if (NVS::Get(NVS_NAMESPACE, NVS_KEY_CLOCK_SKEW, skew_ms) != ESP_OK)
+            return false;
+        NVS::Erase(NVS_NAMESPACE, NVS_KEY_CLOCK_SKEW);
+        skew_s = static_cast<double>(skew_ms) / 1000.0;
+        return true;
     }
 
     bool UploadDueThisRound(time_t roundTime)
