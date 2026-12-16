@@ -144,6 +144,9 @@ namespace M5CoreInkSpecific
         {
             std::lock_guard<std::mutex> lock(s_mutex);
             s_bbaseCharging = true;
+            // This boot's reading is the screen's too: show the charge icon from this round on, not only from the next
+            // (16-12-2026: the header still showed bars in the round the charge started).
+            s_reading.charging = true;
             time_t now = time(nullptr);
             if (now < 1704067200 || !s_haveReading || s_reading.usb)
                 return; // no clock yet, or no resting reading to start from: the hours stay unknown while it charges
