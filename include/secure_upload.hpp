@@ -44,6 +44,18 @@ namespace SecureUpload
         /** HTTP status of the last upload attempt in this boot (0: none yet; negative: no connection). */
         int LastStatusCode() const;
 
+        /** The last upload attempt, kept across power-offs (TODO #stall): when, and what came of it. */
+        struct Attempt
+        {
+            time_t at = 0;	 // 0: none yet
+            int status = 0;	 // HTTP status; TRANSPORT_ERROR: no answer (see error); NO_WIFI: no network
+            int error = 0;	 // with TRANSPORT_ERROR: the esp_err_t of the step that failed
+        };
+        static constexpr int TRANSPORT_ERROR = -1;
+        static constexpr int NO_WIFI = -2;
+
+        Attempt LastAttempt() const;
+
     private:
         /**
          * Create a new queue.

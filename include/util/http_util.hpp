@@ -54,6 +54,12 @@ namespace HTTPUtil
      * @returns HTTP status code.
      */
     int HTTPRequest(esp_http_client_config_t config, headers_t &headersReceive, buffer_t &dataReceive);
+
+    /**
+     * Why the last request got no HTTP status (it returned a negative value): the esp_err_t of the step that failed,
+     * e.g. ESP_ERR_HTTP_CONNECT when the connection could not be opened. ESP_OK after a request that got a status.
+     */
+    esp_err_t LastTransportError();
 }
 
 #endif // HTTP_UTIL_HPP
