@@ -51,11 +51,18 @@ namespace M5CoreInkSpecific
             constexpr const char *USED_PROPERTY = "bbase_used__mAh";
             constexpr const char *TYPE_PROPERTY = "bbase_cells_type";
             constexpr const char *FORCE_FAILED_PROPERTY = "bbase_force_failed";
+            // The charge current read at boot, before the sensors, the screen and Wi-Fi: with the round's current
+            // (CHARGE_PROPERTY, read later) it shows how much of an awake reading is the CoreInk's own load. A charge
+            // ended at about 29 mA when read late in the round, where the TP4056 stops at 6 mA (16-12-2026): if the
+            // awake load passes through the charger, the boot reading is lower in the tail of a charge, and the count
+            // (bbase_used__mAh) is too high there.
+            constexpr const char *CHARGE_BOOT_PROPERTY = "bbase_charge_boot__A";
 
             std::mutex s_mutex;
             Status s_status;
             BatteryBase::CellsState s_cells;
             uint8_t s_output = 0; // PCA9536 output register as written
+            double s_bootCharge_A = -1; // charge current read by Probe() at this boot; -1: none, or already reported
 
             auto secureUploadQueue = SecureUpload::Queue::GetInstance();
 
@@ -178,6 +185,7 @@ namespace M5CoreInkSpecific
                 ESP_LOGW(TAG, "Ignoring unreadable cell estimate in NVS: %s", cells.c_str());
 
             MeasureLocked();
+            s_bootCharge_A = s_status.charge_A;
             // At rest (no charge running): other cells put in, or this set a little lower.
             if (!s_status.charging && s_status.cells_V > 0)
             {
@@ -284,10 +292,15 @@ namespace M5CoreInkSpecific
         void AddMeasurements()
         {
             Status status;
+            double bootCharge_A = -1;
             {
                 std::lock_guard<std::mutex> lock(s_mutex);
                 if (!s_status.present)
                     return;
+                // Only while a charge ran at boot, once per boot (on USB the CoreInk stays on: no later boot reading).
+                if (s_bootCharge_A > BatteryBase::Policy().chargingAbove_A)
+                    bootCharge_A = s_bootCharge_A;
+                s_bootCharge_A = -1;
                 // Fresh values each round (the CoreInk stays on while on USB or with rounds close together).
                 MeasureLocked();
                 time_t now = time(nullptr);
@@ -312,6 +325,12 @@ namespace M5CoreInkSpecific
             {
                 Measurements::Measurement charge(CHARGE_PROPERTY, static_cast<float>(status.charge_A));
                 secureUploadQueue.AddMeasurement(charge);
+            }
+            if (bootCharge_A >= 0)
+            {
+                Measurements::Measurement::AddFormatter(CHARGE_BOOT_PROPERTY, "%.4f");
+                Measurements::Measurement chargeAtBoot(CHARGE_BOOT_PROPERTY, static_cast<float>(bootCharge_A));
+                secureUploadQueue.AddMeasurement(chargeAtBoot);
             }
             Measurements::Measurement starts(STARTS_PROPERTY, static_cast<int>(status.starts));
             secureUploadQueue.AddMeasurement(starts);
