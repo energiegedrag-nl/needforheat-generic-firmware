@@ -2321,7 +2321,7 @@ namespace GenericESP32Firmware
 
         esp_http_client_config_t config{};
         config.url = url.c_str();
-        config.cert_pem = isrg_root_pem_start;
+        UseTrustedRoots(&config, isrg_root_pem_start);
         config.method = HTTP_METHOD_POST;
         config.transport_type = HTTP_TRANSPORT_OVER_SSL;
         config.is_async = false;

@@ -8,7 +8,7 @@ All NeedForHeat firmware is built with PlatformIO `espressif32@3.2.0`, which is 
 out of support for years: it gets no security fixes, cannot join WPA3-only networks (no PMF support for WPA3-SAE in our
 configuration), and has trouble with some Wi-Fi 6 routers and phone hotspots. At least one participant dropped out
 because of this. It also blocks [WPA3 in the app](https://github.com/energiegedrag-nl/needforheat-gearup-app/blob/main/TODO.md#wpa3),
-the [certificate bundle](../TODO.md#crtbundle) and current versions of the display and Bluetooth libraries.
+the certificate bundle and current versions of the display and Bluetooth libraries.
 
 ## Target version
 
@@ -35,9 +35,9 @@ the ESP Component Registry where possible.
 | RTC (BM8563) | `tuupola/bm8563` over the legacy I2C driver (`driver/i2c.h`) | own small driver on the new I2C master driver (`driver/i2c_master.h`), or a maintained registry component | The legacy I2C driver is deprecated in 5.x and goes in 6.0. Both drivers must not be mixed in one firmware. While at it: clear the alarm on Wi-Fi reset (→ [provint](../TODO.md#provint)). |
 | Provisioning | built-in `wifi_provisioning` | component `espressif/network_provisioning` | Same protocol (protocomm, security 1/2), so the app keeps working; check the custom `nfh-config` endpoint and proof of possession. `wifi_provisioning` leaves IDF in 6.0. |
 | Bluetooth | Bluedroid (6 files use `esp_bt*`) | Bluedroid where classic Bluetooth is needed (presence detection), **NimBLE** for devices that use BLE only for provisioning | NimBLE saves about 100 KB flash and RAM. Enable Bluetooth in the new `sdkconfig.defaults` (the spike failed on `esp_bt_defs.h` for that reason). |
-| Time | `sntp_*` | `esp_sntp_*` / `esp_netif_sntp_*` | Hook the [clock skew](../TODO.md#skew) logging in here. |
+| Time | `sntp_*` | `esp_sntp_*` / `esp_netif_sntp_*` | Clock skew: done (16-12-2026), `clock_skew__s` from the sync callback. |
 | OTA | `esp_https_ota(&http_config)` | `esp_https_ota(&esp_https_ota_config_t)` | Plus `esp_app_get_description()` instead of `esp_ota_get_app_description()`. |
-| TLS roots | pinned PEM files | `esp_crt_bundle` | → [crtbundle](../TODO.md#crtbundle). |
+| TLS roots | pinned PEM files | `esp_crt_bundle` | Done (16-12-2026): `UseTrustedRoots()` in `include/util/certs.h`; the pinned PEM stays as a fallback without the bundle. |
 | ADC (battery) | `driver/adc.h` + `esp_adc_cal` | `esp_adc/adc_oneshot.h` + `adc_cali` | Legacy ADC driver removed in 6.0. Re-check the battery voltage against a multimeter: the calibration scheme differs, and the OCV table depends on it (→ [battery](../TODO.md#battery)). |
 | GPIO, LEDC, tasks | `driver/gpio.h`, `driver/ledc.h`, `xTaskCreate` | unchanged | No action expected. |
 | Events / netif | `esp_event_loop` (1 file), `esp_netif` | `esp_event` + `esp_netif` | Remove the last `esp_event_loop.h` use. |
