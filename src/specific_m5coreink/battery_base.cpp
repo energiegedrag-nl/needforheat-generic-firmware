@@ -116,11 +116,25 @@ namespace M5CoreInkSpecific
                 return -1;
             }
 
+            /** ReadAds, once more after a failed reading (I2C or a conversion that did not finish). */
+            double ReadAdsRetry(uint16_t config)
+            {
+                double v = ReadAds(config);
+                if (v <= -1) // ReadAds's error value; a reading near 0 V can be a little negative
+                {
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                    v = ReadAds(config);
+                }
+                return v;
+            }
+
             /** Read the cells and the charge current into s_status; the caller holds s_mutex. */
             void MeasureLocked()
             {
-                double ain0 = ReadAds(ADS_SINGLE_AIN0);
-                double ain1 = ReadAds(ADS_SINGLE_AIN1);
+                // 6 of 1430 rounds on device 8 (6 to 16-12-2026) had no bbase_cells__V while the current was read: a
+                // failed first conversion. Retried once now.
+                double ain0 = ReadAdsRetry(ADS_SINGLE_AIN0);
+                double ain1 = ReadAdsRetry(ADS_SINGLE_AIN1);
                 s_status.cells_V = ain0 >= 0 ? BatteryBase::CellsFromAin0(ain0) : -1;
                 s_status.charge_A = ain1 >= -0.01 ? BatteryBase::ChargeCurrentFromAin1(ain1) : -1;
                 s_status.charging = s_status.charge_A > BatteryBase::Policy().chargingAbove_A;

@@ -47,6 +47,12 @@ namespace Scheduler
 		static EventBits_t s_startedTaskBits = 0;
 
 		static time_t s_schedulerStartTime = time(nullptr);
+		// A round at its scheduled time is stamped with the whole minute (the grid). A round run at once (a start by
+		// hand: plugging in, the power button, a reset, a flash, "Nu meten", or a restart in the middle of a round) is
+		// stamped with its own second: rounded down it got the minute of a scheduled round in that same minute, and
+		// both rounds then had the same timestamp with different values (device 8, 14-12-2026 07:30, USB plugged in
+		// right after the round; on 20 to 26-11-2026 restarts in the middle of a round, heartbeat 41 and 1).
+		static bool s_roundOnSchedule = true;
 
 		/**
 		 * Struct that holds information needed by the TaskWrapper.
@@ -200,6 +206,7 @@ namespace Scheduler
 				// keeps its signal and gets its own round.
 				xSemaphoreTake(s_runNowSignal, 0);
 				const bool runAllNow = runImmediately || s_runNowRequested.exchange(false);
+				s_roundOnSchedule = !runAllNow;
 
 				// Reset started task bits and count.
 				s_startedTaskBits = 0;
@@ -346,6 +353,7 @@ namespace Scheduler
 
 	void RunAll()
 	{
+		s_roundOnSchedule = false;
 		s_schedulerStartTime = time(nullptr);
 
 		// Reset started task bits and count.
@@ -392,6 +400,10 @@ namespace Scheduler
 
 	time_t GetCurrentTaskTime()
 	{
+		// A round run at once keeps its second (see s_roundOnSchedule).
+		if (!s_roundOnSchedule)
+			return s_schedulerStartTime;
+
 		// Round down the time to full minutes,
 		// since the intervals will never be smaller than 1 minute.
 		auto currentTime = localtime(&s_schedulerStartTime);
