@@ -1722,8 +1722,15 @@ namespace GenericESP32Firmware
 
     bool UploadsFailing()
     {
+        return UploadFailuresInARow() > 0;
+    }
+
+    uint32_t UploadFailuresInARow()
+    {
         uint32_t failures = 0;
-        return NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, failures) == ESP_OK && failures > 0;
+        if (NVS::Get(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, failures) != ESP_OK)
+            return 0;
+        return failures;
     }
 
     time_t NextUploadMoment()
@@ -1988,9 +1995,34 @@ namespace GenericESP32Firmware
         }
         else
             lines.push_back("Verstuurd: nog niet");
-        int code = SecureUpload::Queue::GetInstance().LastStatusCode();
-        if (code != 0)
-            lines.push_back("Laatste code: " + (code < 0 ? std::string("geen verbinding") : std::to_string(code)));
+        // The last attempt, also from before a power-off (TODO #stall): when, and the HTTP status or why there was none.
+        auto attempt = SecureUpload::Queue::GetInstance().LastAttempt();
+        if (attempt.at > 0)
+        {
+            std::string result;
+            if (attempt.status == 200)
+                result = "ok";
+            else if (attempt.status == SecureUpload::Queue::NO_WIFI)
+                result = "geen wifi";
+            else if (attempt.status >= 0)
+                result = "code " + std::to_string(attempt.status);
+            else
+            {
+                // e.g. ESP_ERR_HTTP_CONNECT -> HTTP_CONNECT: the screen is narrow.
+                std::string name = esp_err_to_name(static_cast<esp_err_t>(attempt.error));
+                if (name.rfind("ESP_ERR_", 0) == 0)
+                    name = name.substr(8);
+                result = name;
+            }
+            struct tm tried, today;
+            LocalTimeForScreen(attempt.at, tried);
+            LocalTimeForScreen(time(nullptr), today);
+            lines.push_back("Poging: " + LocalTime::SentNl(tried, today, today.tm_year + 1900 >= 2024));
+            lines.push_back("Resultaat: " + result);
+        }
+        uint32_t failures = UploadFailuresInARow();
+        if (failures > 0)
+            lines.push_back("Mislukt op rij: " + std::to_string(failures));
         lines.push_back("Onverzonden: " + std::to_string(SecureUpload::PersistentStore::GetInstance().Pending()));
         return lines;
     }

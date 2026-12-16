@@ -7,13 +7,16 @@
 
 #include <cJSON.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <string>
 #include <vector>
 
 #include <generic_esp_32.hpp>
 #include <persistent_store.hpp>
 #include <scheduler.hpp>
+#include <util/http_util.hpp>
 #include <util/nvs.hpp>
 #include <util/upload_policy.hpp>
 
@@ -61,6 +64,48 @@ namespace SecureUpload
 				s_lastSuccessfulUpload = static_cast<time_t>(stored);
 		}
 		volatile int s_lastStatusCode = 0;
+
+		// The last upload attempt "time,status,error" (Queue::Attempt), kept across power-offs for the device menu
+		// (TODO #stall: uploads stopped for hours while Wi-Fi and server were fine, and nothing on the device said
+		// why). Written once per upload moment, as last_upload.
+		constexpr const char *NVS_KEY_LAST_ATTEMPT = "upload_try";
+		Queue::Attempt s_lastAttempt;
+		bool s_lastAttemptLoaded = false;
+
+		void LoadLastAttempt()
+		{
+			if (s_lastAttemptLoaded)
+				return;
+			s_lastAttemptLoaded = true;
+			std::string text;
+			long long at = 0;
+			int status = 0, error = 0;
+			if (s_lastAttempt.at == 0 && NVS::Get(NVS_NAMESPACE, NVS_KEY_LAST_ATTEMPT, text) == ESP_OK &&
+				std::sscanf(text.c_str(), "%lld,%d,%d", &at, &status, &error) == 3)
+			{
+				s_lastAttempt.at = static_cast<time_t>(at);
+				s_lastAttempt.status = status;
+				s_lastAttempt.error = error;
+			}
+		}
+
+		void NoteAttempt(int status, int error)
+		{
+			s_lastAttemptLoaded = true; // this one is newer than what NVS holds
+			s_lastAttempt.at = time(nullptr);
+			s_lastAttempt.status = status;
+			s_lastAttempt.error = error;
+		}
+
+		void SaveLastAttempt()
+		{
+			char text[40];
+			std::snprintf(text, sizeof(text), "%lld,%d,%d", static_cast<long long>(s_lastAttempt.at), s_lastAttempt.status,
+						  s_lastAttempt.error);
+			auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_LAST_ATTEMPT, std::string(text));
+			if (err != ESP_OK)
+				ESP_LOGW(TAG, "Could not store the last upload attempt: %s", esp_err_to_name(err));
+		}
 
 		// This upload moment: whether something was posted, and whether a post failed in a way worth retrying.
 		bool s_attempted = false;
@@ -173,6 +218,8 @@ namespace SecureUpload
 			HTTPUtil::headers_t headersReceive;
 			int statusCode = GenericESP32Firmware::PostHTTPSToBackend(ENDPOINT_VARIABLE_UPLOAD, dataSend, headersSend, dataReceive, headersReceive, true);
 			s_lastStatusCode = statusCode;
+			NoteAttempt(statusCode >= 0 ? statusCode : Queue::TRANSPORT_ERROR,
+						statusCode >= 0 ? 0 : static_cast<int>(HTTPUtil::LastTransportError()));
 			s_attempted = true;
 			if (statusCode != 200 && UploadPolicy::IsRetryable(statusCode))
 				s_attemptFailed = true;
@@ -233,6 +280,12 @@ namespace SecureUpload
 		return s_lastStatusCode;
 	}
 
+	Queue::Attempt Queue::LastAttempt() const
+	{
+		LoadLastAttempt();
+		return s_lastAttempt;
+	}
+
 	time_t Queue::LastSuccessfulUpload() const
 	{
 		LoadLastUpload();
@@ -257,7 +310,11 @@ namespace SecureUpload
 		{
 			// No network: posting would only fail. Counts as a failed attempt for the backoff (TODO #batch).
 			if (PersistentStore::GetInstance().Pending() > 0 || uxQueueMessagesWaiting(m_measurementQueue) > 0)
+			{
+				NoteAttempt(NO_WIFI, 0);
+				SaveLastAttempt();
 				GenericESP32Firmware::RecordUploadAttempt(false);
+			}
 			ESP_LOGW(TAG, "No Wi-Fi: no upload this round.");
 			return;
 		}
@@ -267,7 +324,10 @@ namespace SecureUpload
 			NVS::Set(NVS_NAMESPACE, NVS_KEY_LAST_UPLOAD, static_cast<uint32_t>(s_lastSuccessfulUpload));
 		// For the retry backoff on battery (TODO #batch): a failure waits 1, 2, 4, 8 ... rounds before the next try.
 		if (s_attempted)
+		{
+			SaveLastAttempt();
 			GenericESP32Firmware::RecordUploadAttempt(!s_attemptFailed);
+		}
 	}
 
 	void Queue::UploadPersistent()

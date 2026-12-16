@@ -49,8 +49,12 @@ namespace HTTPUtil
         // Transport error (no HTTP status received). Distinct from real HTTP status codes like 400.
         constexpr int HTTP_TRANSPORT_ERROR = -1;
 
-        int Cleanup(esp_http_client_handle_t &client)
+        // Why the last request returned HTTP_TRANSPORT_ERROR (ESP_OK when it got a status): for the device menu.
+        esp_err_t s_lastTransportError = ESP_OK;
+
+        int Cleanup(esp_http_client_handle_t &client, esp_err_t why)
         {
+            s_lastTransportError = why != ESP_OK ? why : ESP_FAIL;
             esp_http_client_cleanup(client);
             return HTTP_TRANSPORT_ERROR;
         }
@@ -62,6 +66,7 @@ namespace HTTPUtil
 
         // Make sure there are no headers buffered.
         bufferedHeaders.clear();
+        s_lastTransportError = ESP_OK;
 
         // Attach HTTPEventHandler. Only used to capture received headers.
         config.event_handler = HTTPEventHandler;
@@ -106,7 +111,7 @@ namespace HTTPUtil
             // while the server or the internet connection was down. Callers keep their data
             // and try again at the next scheduled moment.
             ESP_LOGE(TAG, "Giving up this request; the caller will retry later.");
-            return Cleanup(client);
+            return Cleanup(client, err);
         }
 
         if (dataSend.size() > 0)
@@ -115,15 +120,17 @@ namespace HTTPUtil
             if (bytesSent < dataSend.size())
             {
                 ESP_LOGE(TAG, "Not all data was written.");
-                return Cleanup(client);
+                return Cleanup(client, ESP_ERR_HTTP_WRITE_DATA);
             }
         }
 
         auto contentLength = esp_http_client_fetch_headers(client);
         if (contentLength < 0)
         {
-            ESP_LOGE(TAG, "An error occured when fetching headers: %s", esp_err_to_name(err));
-            return Cleanup(client);
+            // fetch_headers returns ESP_FAIL or an ESP_ERR_HTTP_* code (negative) instead of a length.
+            esp_err_t why = static_cast<esp_err_t>(contentLength);
+            ESP_LOGE(TAG, "An error occured when fetching headers: %s", esp_err_to_name(why));
+            return Cleanup(client, why);
         }
 
         // Reserve memory for response + null-termination char.
@@ -137,7 +144,7 @@ namespace HTTPUtil
         if (bytesReceived != contentLength)
         {
             ESP_LOGE(TAG, "An error occured when reading response. Expected %d but received %d", contentLength, bytesReceived);
-            return Cleanup(client);
+            return Cleanup(client, ESP_ERR_INVALID_SIZE);
         }
 
         // copy buffered headers from HTTPEventHandler.
@@ -164,5 +171,10 @@ namespace HTTPUtil
         headers_t headers;
 
         return HTTPRequest(config, headersReceive, dataReceive, headers, data);
+    }
+
+    esp_err_t LastTransportError()
+    {
+        return s_lastTransportError;
     }
 }

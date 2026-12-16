@@ -105,6 +105,9 @@ namespace GenericESP32Firmware
     /** True after a failed upload until the next successful one. */
     bool UploadsFailing();
 
+    /** Failed upload attempts since the last successful one (kept in NVS). */
+    uint32_t UploadFailuresInARow();
+
     /** The upload interval on battery (TODO #batch), checked against the measurement interval. */
     int64_t ScheduledUploadInterval_s();
 
