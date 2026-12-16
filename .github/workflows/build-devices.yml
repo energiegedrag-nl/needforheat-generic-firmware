@@ -29,8 +29,6 @@ jobs:
             env: M5STACK_COREINK
           - repo: needforheat-p1-reader-firmware
             env: M5STACK_COREINK
-          - repo: needforheat-presence-detector-firmware
-            env: M5STACK_COREINK
           - repo: needforheat-boiler-monitor-firmware
             env: M5STACK_COREINK
     name: ${{ matrix.repo }} (${{ matrix.env }})

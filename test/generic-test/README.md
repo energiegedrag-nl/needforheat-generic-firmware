@@ -29,7 +29,7 @@ This example still needs to be tested n:
 - [LilyGO TTGO T7 Mini32 V1.3 ESP32](https://github.com/LilyGO/ESP32-MINI-32-V1.3)
 
 ## Features
-The example features generic firmware tasks, excluding Bluetooth-based presence detection. For an example that includes presence detection, we refer to the NeedForHeat Presence-Detector example](../presence_detector/README.md).
+The example features generic firmware tasks, excluding Bluetooth-based presence detection. For a firmware that includes presence detection, see [needforheat-living-room-module-firmware](https://github.com/energiegedrag-nl/needforheat-living-room-module-firmware).
 
 Ready:
 * Generic firmware tasks

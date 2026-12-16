@@ -86,7 +86,7 @@ Devices in homes have an ESP-IDF 4.2 **bootloader and partition table** that OTA
 
 In this order, each as its own pre-release with a hardware test:
 needforheat-living-room-module-firmware (CoreInk, most devices in use) → needforheat-p1-reader-firmware →
-needforheat-presence-detector-firmware → needforheat-boiler-monitor-firmware.
+needforheat-presence-detector-firmware (retired instead: archived in December 2026) → needforheat-boiler-monitor-firmware.
 Per device: device-specific drivers (sensors on I2C/UART) to the new drivers, `sdkconfig.defaults`, size check, a day
 with real measurements next to a device on the old firmware.
 
