@@ -4,6 +4,8 @@ namespace GenericTasks
 {
     /** Name of the upload task in the scheduler (Scheduler::RunsThisRound). */
     constexpr const char *UPLOAD_TASK_NAME = "Upload task";
+    /** Name of the time sync task (a run condition: GenericESP32Firmware::TimeSyncDueThisRound). */
+    constexpr const char *TIME_SYNC_TASK_NAME = "Time sync task";
 
     /**
      * Task that uploads everything on the upload queue.

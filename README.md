@@ -35,6 +35,7 @@ Besides the measurements of the device firmware, the library uploads:
 | `bbase_charge_boot__A` | A | | 10 min | CoreInk with a BatteryBASE, only while it charges: the charge current read at boot, before sensors, screen and Wi-Fi (diagnostic: how much of `bbase_charge__A` is the CoreInk's own load) |
 | `occupancy__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones that answered |
 | `onboarded__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones |
+| `clock_skew__s` | s | `%.3f` | | in the round after an NTP sync: how far it corrected the clock (positive: the clock was behind); a CoreInk on battery syncs at the first upload round after 23 hours, from its RTC with a resolution of 1 s |
 | `booted_fw` | version | `%s` | | at the first start of a new firmware version (USB flash or OTA update) |
 | `new_fw` | version | `%s` | | with OTA updates: a new version was downloaded |
 | `measurement_interval__s`, `upload_interval__s`, `upload_offset__s` | s | `%d` | | at the first start and when they change: what to expect from this device |

@@ -68,6 +68,15 @@ namespace GenericTasks
 		Measurements::Measurement measurement("heartbeat", heartbeatCounter);
 		secureUploadQueue.AddMeasurement(measurement);
 
+		// How far the last NTP sync corrected the clock (TODO #skew), once, in the round after it.
+		double skew_s = 0;
+		if (GenericESP32Firmware::TakeClockSkew(skew_s))
+		{
+			Measurements::Measurement::AddFormatter("clock_skew__s", "%.3f");
+			Measurements::Measurement skew("clock_skew__s", static_cast<float>(skew_s));
+			secureUploadQueue.AddMeasurement(skew);
+		}
+
 		// Diagnostics: the previous start did not end its round (hang, crash, task timeout; see RoundTrace::Stage).
 		// Once per start, with the first heartbeat.
 		if (heartbeatCounter == 1 && RoundTrace::PreviousEndedEarly())
@@ -113,11 +122,12 @@ namespace GenericTasks
 #ifdef M5STACK_COREINK
 
 		Scheduler::AddTask(TimeSyncTask,
-						   "Time sync task",
+						   TIME_SYNC_TASK_NAME,
 						   4096,
 						   nullptr,
 						   1,
 						   Scheduler::Interval::HOURS_24);
+		Scheduler::SetRunCondition(TIME_SYNC_TASK_NAME, GenericESP32Firmware::TimeSyncDueThisRound);
 
 		Scheduler::AddTask(M5CoreInkSpecific::BatteryVoltageTask,
 						   "Battery voltage task",
