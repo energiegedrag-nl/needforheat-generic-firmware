@@ -53,7 +53,7 @@ namespace OTAFirmwareUpdater
 
             esp_http_client_config_t config{};
             config.url = updateCheckURL.c_str();
-            config.cert_pem = github_root_pem_start;
+            UseTrustedRoots(&config, github_root_pem_start);
             config.transport_type = HTTP_TRANSPORT_OVER_SSL;
             config.is_async = false;
 
@@ -108,7 +108,7 @@ namespace OTAFirmwareUpdater
 
             esp_http_client_config_t config{};
             config.url = downloadURL.c_str();
-            config.cert_pem = github_root_pem_start;
+            UseTrustedRoots(&config, github_root_pem_start);
             config.timeout_ms = OTA_RECEIVE_TIMEOUT_MS;
             config.transport_type = HTTP_TRANSPORT_OVER_SSL;
             config.buffer_size = 2048;
