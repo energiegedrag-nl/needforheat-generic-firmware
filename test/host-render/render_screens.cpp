@@ -331,6 +331,20 @@ namespace
 				 s.footerLeft = "icon:uploaded 02:20";
 				 l.DrawStatus(s);
 			 }},
+			{"42-aaa-empty", [](ScreenLayout &l)
+			 {
+				 // Today: the BatteryBASE has marked its AAA cells empty (cellsEmpty); the LiPo still lasts a day or more.
+				 ScreenLayout::Status s;
+				 s.date = "icon:measured za 02:20";
+				 s.battery = 6;
+				 s.bigLabel = "CO₂";
+				 s.bigValue = "655";
+				 s.bigUnit = "ppm";
+				 s.tiles = {{"icon:temperature", "19,8°C"}, {"icon:humidity", "51%"}, {"icon:person", "2"}};
+				 s.footerLeft = "icon:uploaded 02:20";
+				 s.footerRight = "AAA leeg";
+				 l.DrawStatus(s);
+			 }},
 		};
 		return samples;
 	}
