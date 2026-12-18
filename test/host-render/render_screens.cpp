@@ -345,48 +345,6 @@ namespace
 				 s.footerRight = "AAA leeg";
 				 l.DrawStatus(s);
 			 }},
-			{"43-aaa-swap", [](ScreenLayout &l)
-			 {
-				 // Proposal (TODO aaatext): say what to do.
-				 ScreenLayout::Status s;
-				 s.date = "icon:measured za 02:20";
-				 s.battery = 6;
-				 s.bigLabel = "CO₂";
-				 s.bigValue = "655";
-				 s.bigUnit = "ppm";
-				 s.tiles = {{"icon:temperature", "19,8°C"}, {"icon:humidity", "51%"}, {"icon:person", "2"}};
-				 s.footerLeft = "icon:uploaded 02:20";
-				 s.footerRight = "Wissel AAA";
-				 l.DrawStatus(s);
-			 }},
-			{"44-aaa-new", [](ScreenLayout &l)
-			 {
-				 // Proposal (TODO aaatext): say what to do.
-				 ScreenLayout::Status s;
-				 s.date = "icon:measured za 02:20";
-				 s.battery = 6;
-				 s.bigLabel = "CO₂";
-				 s.bigValue = "655";
-				 s.bigUnit = "ppm";
-				 s.tiles = {{"icon:temperature", "19,8°C"}, {"icon:humidity", "51%"}, {"icon:person", "2"}};
-				 s.footerLeft = "icon:uploaded 02:20";
-				 s.footerRight = "Nieuwe AAA";
-				 l.DrawStatus(s);
-			 }},
-			{"45-aaa-replace", [](ScreenLayout &l)
-			 {
-				 // Proposal (TODO aaatext): the verb the full-screen warning uses.
-				 ScreenLayout::Status s;
-				 s.date = "icon:measured za 02:20";
-				 s.battery = 6;
-				 s.bigLabel = "CO₂";
-				 s.bigValue = "655";
-				 s.bigUnit = "ppm";
-				 s.tiles = {{"icon:temperature", "19,8°C"}, {"icon:humidity", "51%"}, {"icon:person", "2"}};
-				 s.footerLeft = "icon:uploaded 02:20";
-				 s.footerRight = "Vervang AAA";
-				 l.DrawStatus(s);
-			 }},
 		};
 		return samples;
 	}
