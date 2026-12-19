@@ -9,10 +9,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#define LGFX_USE_V1
-#include <LovyanGFX.h>
-#include <LGFX_AUTODETECT.hpp>
-
+#include <util/coreink_display.hpp>
 #include <util/screen_layout.hpp>
 
 /**
@@ -113,7 +110,7 @@ private:
 	static std::string s_infoText;
 	static int s_infoPadding;
 
-	LGFX e_ink_display;
+	CoreInkDisplay e_ink_display;
 	LGFX_Sprite m_canvas;
 	bool m_asleep = false; // panel put to sleep by PrepareForPowerOff(); woken up by the next Push()
 	int m_fastRefreshes = 0;
