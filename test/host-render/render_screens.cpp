@@ -242,6 +242,15 @@ namespace
 			 { l.DrawMessage("Batterij leeg",
 							 {"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
 							 ""); }},
+			{"25b-battery-empty-off", [](ScreenLayout &l)
+			 { l.DrawMessage("Batterij leeg",
+							 {"De module is uit.", "Sluit de USB-voeding aan; daarna meet de module weer."},
+							 ""); }},
+			{"25c-battery-empty-off-bbase", [](ScreenLayout &l)
+			 { l.DrawMessage("Batterij leeg",
+							 {"De module is uit.",
+							  "Plaats nieuwe AAA-batterijen en druk op de aan-uitknop, of sluit USB aan."},
+							 ""); }},
 			// Upload every few hours on battery (TODO #batch, design B): date and time of the measurement in the
 			// header, upload status in the footer.
 			{"27-batch-waiting", [](ScreenLayout &l)
