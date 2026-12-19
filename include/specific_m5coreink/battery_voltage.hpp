@@ -9,6 +9,7 @@ namespace M5CoreInkSpecific
      *
      * Measures the battery voltage and adds it to the secure upload queue (battery_voltage__V), together with the
      * estimated state of charge (battery_soc__0) and, on battery, the estimated hours left (battery_remaining__h).
+     * On battery also the resting voltage read at boot (battery_voltage_boot__V).
      * With a BatteryBASE also its cell voltage, charge current and number of charges started (bbase_*).
      */
     void BatteryVoltageTask(void *taskInfo);
@@ -18,6 +19,12 @@ namespace M5CoreInkSpecific
      * On battery the CoreInk switches off between rounds, so this runs every round with the radio still off.
      */
     void BatteryAtBoot();
+
+    /**
+     * This round is the last on this charge (BatteryMonitor::SwitchOffDue, decided at boot): it uploads, and then the
+     * module switches off without an alarm. False on external power.
+     */
+    bool LastRoundOnBattery();
 
     /**
      * The device tried to switch itself off and is still running, with nothing else holding the power on (RTC INT

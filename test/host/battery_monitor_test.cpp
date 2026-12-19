@@ -34,6 +34,27 @@ int main()
 	Check(Near(SocFromVoltage(3.0), 0.0), "below empty");
 	Check(SocFromVoltage(3.13) == 0.0, "3.13 V (first home test) is empty");
 
+	// Switching off at a low resting voltage: only on battery, and on the second low round in a row.
+	{
+		bool low = false;
+		Check(!SwitchOffDue(SWITCH_OFF_V + 0.01, true, false, low) && !low, "above the limit: stays on");
+		Check(!SwitchOffDue(SWITCH_OFF_V, true, false, low) && low, "first low round: only noted");
+		Check(SwitchOffDue(SWITCH_OFF_V - 0.01, true, false, low) && low, "second low round: switch off");
+		Check(SwitchOffDue(SWITCH_OFF_V - 0.01, true, false, low), "switched on again without charging: off again");
+		Check(!SwitchOffDue(SWITCH_OFF_V + 0.02, true, false, low) && !low, "recovered: the mark is gone");
+		low = false;
+		Check(SwitchOffDue(3.50, true, false, low), "3.50 V: at once");
+		low = false;
+		Check(!SwitchOffDue(3.40, false, false, low) && !low, "USB or a start by hand: never");
+		low = true;
+		Check(!SwitchOffDue(3.40, false, false, low) && low, "a start by hand keeps the mark");
+		Check(!SwitchOffDue(3.55, true, true, low) && !low, "a BatteryBASE charges: stays on, the mark is gone");
+		low = false;
+		Check(!SwitchOffDue(0.0, true, false, low) && !low, "no reading: stays on");
+		low = true;
+		Check(!SwitchOffDue(0.0, true, false, low) && low, "no reading: the mark stays");
+	}
+
 	// USB: near 4.2 V, a clear rise between two readings, or a full cell held by the charger.
 	State s;
 	Check(OnUsb(4.18, s), "usb by voltage");

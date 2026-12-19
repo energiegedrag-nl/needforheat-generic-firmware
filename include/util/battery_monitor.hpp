@@ -17,8 +17,44 @@
 #include <cstdlib>
 #include <string>
 
+// Resting voltage at or below which a module on battery uploads once more and switches itself off; a build flag can set
+// another limit. It keeps the LiPo above 3.5 V: there the BatteryBASE's U3 starts a charge by itself, also from cells
+// the firmware found empty, which are then cut (U4, 2.8 V), recover and start again (its design.md § 2). U3 only
+// releases at 3.7 V, so one dip during a Wi-Fi peak is enough: the limit needs room for that. It also keeps the LiPo
+// away from a deep discharge (a module ran on to 2.63 V on 30-11-2026).
+#ifndef NFH_BATTERY_SWITCH_OFF_V
+#define NFH_BATTERY_SWITCH_OFF_V 3.60
+#endif
+
 namespace BatteryMonitor
 {
+	constexpr double SWITCH_OFF_V = NFH_BATTERY_SWITCH_OFF_V;
+	constexpr double SWITCH_OFF_AT_ONCE_V = 3.50; // no second reading needed any more
+	constexpr double PLAUSIBLE_V = 2.0;			  // below this the reading failed: the CoreInk does not run on it
+
+	/**
+	 * Whether a module with this resting voltage (at boot, before Wi-Fi) has to switch off after this round. One low
+	 * reading is not enough, since it then stays off until someone acts: the next round on battery must be low too,
+	 * unless the voltage is at or below SWITCH_OFF_AT_ONCE_V. onBattery: the RTC alarm switched the module on, so it was
+	 * off (a start by hand or USB never switches off). charging: a BatteryBASE charges the LiPo.
+	 * low: an earlier reading was low; kept by the caller between rounds (NVS) and updated here.
+	 */
+	inline bool SwitchOffDue(double rest_V, bool onBattery, bool charging, bool &low)
+	{
+		if (rest_V < PLAUSIBLE_V)
+			return false;
+		if (charging || rest_V > SWITCH_OFF_V)
+		{
+			low = false;
+			return false;
+		}
+		if (!onBattery)
+			return false;
+		const bool due = low || rest_V <= SWITCH_OFF_AT_ONCE_V;
+		low = true;
+		return due;
+	}
+
 	/** Battery and energy model of a device type. */
 	struct Model
 	{
