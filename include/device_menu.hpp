@@ -7,14 +7,18 @@
 /**
  * The device menu on the dial (wheel) of the M5Stack CoreInk, after provisioning.
  *
- * Press the dial on the overview: a menu with Smartphones (with presence detection), Status, Batterij, Nu meten,
- * Scherm verversen, Info, items of the device firmware, Wifi opnieuw, Herstarten and terug. Up and down move, a
- * press chooses; Wifi opnieuw and Herstarten ask for confirmation. Two minutes without the dial: back to the overview.
+ * Press the dial on the overview: a menu with Smartphones (with presence detection), Status, Batterij, Batterijpiep,
+ * Nu meten, Scherm verversen, Info, items of the device firmware, Wifi opnieuw, Uitzetten, Herstarten and terug. Up
+ * and down move, a press chooses; Wifi opnieuw, Uitzetten and Herstarten ask for confirmation. Two minutes without the
+ * dial: back to the overview.
  * On battery the module does not switch off while the dial is in use: it waits until 30 s after the last turn or
  * press, then shows the overview and switches off.
  *
- * Without a working screen: hold the dial pressed for 10 s to restart (a full screen refresh follows); the button on
- * top held for 10 s still resets Wi-Fi.
+ * Once the menu is started, the other buttons only open it: the power button and the button on top, briefly or held
+ * (GenericESP32Firmware). Before that (not provisioned yet, no menu) they keep their long presses: the power button held
+ * for 10 s switches off, the button on top held for 10 s resets Wi-Fi.
+ *
+ * Without a working screen: hold the dial pressed for 10 s to restart (a full screen refresh follows).
  *
  * The menu owns the three dial buttons (GPIO 37, 38, 39); the presence detection control panel is one of its
  * submenus (ControlPanel). On other boards these functions do nothing.
@@ -23,6 +27,9 @@ namespace DeviceMenu
 {
     /** Register the dial and start the menu (once, after provisioning). */
     void Start();
+
+    /** True once Start() ran: the menu can be opened (false on boards without the dial). */
+    bool IsStarted();
 
     /**
      * An item of the device firmware, shown before "Wifi opnieuw" (call before or after Start()). The action runs in

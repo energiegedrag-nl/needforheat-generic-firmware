@@ -215,6 +215,17 @@ namespace DeviceMenu
             GenericESP32Firmware::ResetWireless(); // restarts
         }
 
+        void SwitchOff()
+        {
+            Display().CloseMenu();
+            Display().DisplayMessage("Uitzetten",
+                                     {"De module meet en verstuurt niets meer, ook niet aan de USB-kabel.",
+                                      "Weer aan: druk kort op de aan/uit-knop."},
+                                     "");
+            vTaskDelay(Delay::Seconds(4));
+            GenericESP32Firmware::SwitchOff(); // no RTC alarm: off until the power button
+        }
+
         void Restart()
         {
             Display().CloseMenu();
@@ -276,6 +287,8 @@ namespace DeviceMenu
             }
             s_entries.push_back({"Wifi opnieuw", []
                                  { Confirm("Wifi opnieuw?", "Ja, wifi vergeten", ResetWifi); }});
+            s_entries.push_back({"Uitzetten", []
+                                 { Confirm("Uitzetten?", "Ja, uitzetten", SwitchOff); }});
             s_entries.push_back({"Herstarten", []
                                  { Confirm("Herstarten?", "Ja, herstarten", Restart); }});
             s_entries.push_back({"terug", []
@@ -452,6 +465,11 @@ namespace DeviceMenu
         return s_open;
     }
 
+    bool IsStarted()
+    {
+        return s_started;
+    }
+
     void Open()
     {
         NoteInput();
@@ -481,6 +499,7 @@ namespace DeviceMenu
     void SubmenuDone() {}
     void Close() {}
     bool IsOpen() { return false; }
+    bool IsStarted() { return false; }
     int SecondsSinceInput() { return INT_MAX; }
     void Open() {}
     int IdleBeforePowerOff_s() { return 30; }
