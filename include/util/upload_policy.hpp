@@ -23,7 +23,7 @@ namespace UploadPolicy
 	 * The researcher released this device for another participant (needforheat-server-api: device.released_at, upload
 	 * answer 410 Gone). Its pairing belongs to the previous participant: the device drops what it still buffers (that
 	 * would land with nobody) and forgets its pairing and Wi-Fi, so it shows the provisioning QR code for the next
-	 * participant. The activation secret, and so the QR code and label, stay the same.
+	 * participant, with a new pairing code (or the same one on boards with a label, CONFIG_NFH_PRINTED_QR_CODE).
 	 */
 	inline bool IsReleased(int statusCode)
 	{

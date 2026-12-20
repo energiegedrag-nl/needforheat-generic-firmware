@@ -43,8 +43,9 @@ CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
 # fits the 1.875 MB slot on the CoreInk). For a debug build set CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y locally.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 
-# Provisioning: the app uses protocomm security 1 (security 2 is the default from ESP-IDF 6; switch with the app).
-CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1=y
+# Provisioning: protocomm security 2 only (SRP6a + AES-GCM).
+CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1=n
+CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_2=y
 # HTTPS: trust the ESP-IDF certificate bundle (TODO #crtbundle), the common set (smaller than the full one).
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y

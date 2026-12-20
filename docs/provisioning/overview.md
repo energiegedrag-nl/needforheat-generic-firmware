@@ -2,13 +2,21 @@
 
 Provisioning connects a measurement device to the participant's home Wi-Fi and to their account on the server. In a campaign it goes like this:
 
-1. **Preparation** (by the campaign team): the device is flashed and registered in the [Energiegedrag Cockpit](https://github.com/energiegedrag-nl/energiegedrag-cockpit), which reads the device's provisioning QR code and prints it on a label. On the CoreInk the QR code is also on the screen until the device is provisioned.
+1. **Preparation** (by the campaign team): the device is flashed and registered in the [Energiegedrag Cockpit](https://github.com/energiegedrag-nl/energiegedrag-cockpit), which reads the device's provisioning QR code and can print it on a label. The CoreInk shows its QR code on the screen until the device is provisioned; scan that one, because a label has an older [pairing code](#pairing-code).
 2. **Activation of the app** with the participant's personal invitation link.
 3. **Scanning** the device's QR code in the [NeedForHeat app](https://github.com/energiegedrag-nl/needforheat-gearup-app). The app shows the installation manual of the device type, then connects to the device over Bluetooth Low Energy.
 4. **Wi-Fi provisioning**: the device scans for networks, the participant chooses one and enters its password. Before that, the app may tell the device which server to use (see [Server choice](#server-choice)).
 5. **Activation**: the device connects, registers itself on the server with its proof of possession and receives a bearer token for its uploads. The app shows the first measurement as soon as it arrives.
 
-The Bluetooth session uses [ESP-IDF unified provisioning](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/provisioning/wifi_provisioning.html) with security 1: the proof of possession from the QR code protects it.
+The Bluetooth session uses [ESP-IDF unified provisioning](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/provisioning/wifi_provisioning.html) with security 2 (SRP6a and AES-GCM): the proof of possession from the QR code protects it. The user name is always `nfh`. The app asks the device for its security version, so it also works with older firmware (security 1).
+
+## Pairing code
+
+The proof of possession in the QR code is also the secret with which the device activates on the server. A device with a screen makes a new one each time it starts without a Wi-Fi network, so also after *Wifi opnieuw*. A photo of an earlier QR code, or of a label, is then worthless; a label only tells which device it is. There is one exception: after a wrong Wi-Fi password the device keeps its code for one restart, because the app then tries again with the code it has already scanned.
+
+This needs an app that renews the secret on the server when it pairs a device again (needforheat-gearup-app#99, needforheat-server-api#53).
+
+Boards without a screen have their QR code on a label. Build their firmware with `CONFIG_NFH_PRINTED_QR_CODE`: the code then stays the same until the NVS partition is erased. A full erase gives a new code, so print a new label after it. On these devices anyone with a photo of the label can pair while the device waits for a Wi-Fi network.
 
 ## Provisioning QR code (v2)
 
