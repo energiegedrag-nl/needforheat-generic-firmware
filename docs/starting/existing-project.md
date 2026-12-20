@@ -54,6 +54,7 @@ Until December 2026 the flags were called `CONFIG_TWOMES_*` (NFH is short for Ne
 | `CONFIG_NFH_CUSTOM_GPIO` | your firmware configures buttons and LED itself (boards other than the CoreInk) |
 | `CONFIG_NFH_STRESS_TEST` | short intervals for stress tests; never in a release |
 | `CONFIG_NFH_QR_V1_JSON` | the old JSON provisioning QR code instead of v2, for old apps only |
+| `CONFIG_NFH_PRINTED_QR_CODE` | one fixed pairing code for a QR code on a label; needed on boards without a screen, see [Pairing code](../provisioning/overview.md#pairing-code) |
 | `NFH_BATTERY_UPLOAD_INTERVAL_S` | upload interval on battery in seconds (default 10800, 3 hours); must match the data source type's `upload_schedule` on the server |
 
 ## Which server

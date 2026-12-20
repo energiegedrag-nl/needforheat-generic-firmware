@@ -7,6 +7,8 @@
 #include <esp_event.h>
 #include <esp_wifi.h>
 #include <network_provisioning/manager.h>
+#include <esp_srp.h>
+#include <esp_random.h>
 #include <esp_sntp.h>
 #include <esp_app_desc.h>
 #include <esp_rom_crc.h>
@@ -97,6 +99,17 @@ constexpr const char *NFH_ALT_SERVER_HOSTNAMES = "";
 constexpr const char *NFH_ALT_SERVER_HOSTNAMES = "api.tst.energiegedrag.nl";
 #endif
 constexpr const char *PROV_CONFIG_ENDPOINT = "nfh-config";
+
+// Security 2 (SRP6a) wants a user name next to the proof of possession. Not a secret; the app uses the same one.
+constexpr const char *PROV_SECURITY2_USERNAME = "nfh";
+constexpr int PROV_SECURITY2_SALT_LENGTH = 16;
+
+// The pairing code (proof of possession and activation secret) is new each time an unpaired device starts, so a photo
+// of an earlier QR code is worthless. That needs a screen that shows the new code. Boards without one have their QR
+// code on a label: they set CONFIG_NFH_PRINTED_QR_CODE to keep one code for as long as the NVS partition is not erased.
+#if !defined(M5STACK_COREINK) && !defined(CONFIG_NFH_PRINTED_QR_CODE)
+#error "This board has no screen for a new pairing code at each start: set -DCONFIG_NFH_PRINTED_QR_CODE (QR code on a label)."
+#endif
 
 constexpr int WIFI_MAX_CONNECT_TRIES = 10;
 constexpr int WIFI_MAX_WAIT_MS = 30 * 1000; // 30 seconds.
@@ -369,6 +382,10 @@ namespace GenericESP32Firmware
         }
 #endif // M5STACK_COREINK
 
+#ifndef CONFIG_NFH_PRINTED_QR_CODE
+        void KeepPairingCodeOnce();
+#endif // CONFIG_NFH_PRINTED_QR_CODE
+
         /**
          * Event handler for WiFi and provisioning events.
          */
@@ -457,6 +474,9 @@ namespace GenericESP32Firmware
                     ShowProvisioningProgress(1, s_provisioningSsid);
 #endif // M5STACK_COREINK
                     vTaskDelay(Delay::Seconds(5));
+#ifndef CONFIG_NFH_PRINTED_QR_CODE
+                    KeepPairingCodeOnce();
+#endif // CONFIG_NFH_PRINTED_QR_CODE
                     ResetWireless();
                     break;
                 case NETWORK_PROV_WIFI_CRED_SUCCESS:
@@ -478,8 +498,8 @@ namespace GenericESP32Firmware
         /**
          * Activation secret, also the proof of possession for provisioning ("dat"), as decimal text.
          *
-         * Devices that already have a 32-bit "dat" in NVS keep it: the server and any running provisioning
-         * know that value. New devices get a 64-bit secret ("pop64"), which the QR code v2 has room for.
+         * Paired devices that still have a 32-bit "dat" in NVS keep it: the server knows that value. New codes have 64
+         * bits ("pop64"), which the QR code v2 has room for. See RenewPairingCode() for when a code is replaced.
          */
         std::string GetDat()
         {
@@ -504,6 +524,48 @@ namespace GenericESP32Firmware
             Error::Check(err, TAG);
             return pop;
         }
+
+#ifndef CONFIG_NFH_PRINTED_QR_CODE
+        // NVS key: keep the pairing code at the next start, see KeepPairingCodeOnce().
+        constexpr const char *NVS_KEY_KEEP_CODE = "pop_keep";
+
+        /**
+         * The app offers to try again after a wrong Wi-Fi password, with the code it has already scanned. So keep that
+         * code for the restart that follows; any later start of an unpaired device makes a new one.
+         */
+        void KeepPairingCodeOnce()
+        {
+            auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_KEEP_CODE, static_cast<uint32_t>(1));
+            Error::CheckAppendName(err, TAG, "An error occured when keeping the pairing code");
+        }
+
+        /** A new pairing code for an unpaired device; it replaces the 32-bit "dat" of older firmware too. */
+        void RenewPairingCode()
+        {
+            uint32_t keep = 0;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_KEEP_CODE, keep) == ESP_OK && keep != 0)
+            {
+                NVS::Erase(NVS_NAMESPACE, NVS_KEY_KEEP_CODE);
+                ESP_LOGI(TAG, "Keeping the pairing code for another try.");
+                return;
+            }
+
+            // The random number generator is only truly random while the radio is on. Provisioning needs it anyway.
+            auto err = esp_wifi_start();
+            Error::CheckAppendName(err, TAG, "An error occured when starting the radio for the pairing code");
+            vTaskDelay(Delay::MilliSeconds(50));
+
+            uint64_t value = 0;
+            while (value == 0)
+                esp_fill_random(&value, sizeof(value));
+            err = NVS::Set(NVS_NAMESPACE, "pop64", std::to_string(value));
+            if (Error::CheckAppendName(err, TAG, "An error occured when storing the pairing code"))
+                return; // the earlier code still works
+            uint32_t legacy;
+            if (NVS::Get(NVS_NAMESPACE, "dat", legacy) == ESP_OK)
+                NVS::Erase(NVS_NAMESPACE, "dat");
+        }
+#endif // CONFIG_NFH_PRINTED_QR_CODE
 
         /** Content of the provisioning QR code: v2 ("NFH:" + Base32) unless the build asks for the old JSON. */
         std::string GetProvisioningQrPayload()
@@ -767,6 +829,14 @@ namespace GenericESP32Firmware
             auto err = network_prov_mgr_init(wifiProvConfig);
             if (Error::Check(err, TAG))
                 return err;
+
+#ifndef CONFIG_NFH_PRINTED_QR_CODE
+            // Only when unpaired: a device with Wi-Fi may still have to activate with the code the app registered.
+            bool isProvisioned = true;
+            err = network_prov_mgr_is_wifi_provisioned(&isProvisioned);
+            if (!Error::Check(err, TAG) && !isProvisioned)
+                RenewPairingCode();
+#endif // CONFIG_NFH_PRINTED_QR_CODE
 
             // Log the QR code.
             auto qrCodePayload = GetProvisioningQrPayload();
@@ -1227,14 +1297,28 @@ namespace GenericESP32Firmware
                 return err;
 #endif // CONFIG_NFH_PROV_TRANSPORT_BLE
 
-            network_prov_security_t security = NETWORK_PROV_SECURITY_1;
+            // Security 2 (SRP6a + AES-GCM). The app asks the device which version it uses. The device makes salt and
+            // verifier itself because the code is new each time. They must stay valid while provisioning runs: this
+            // happens once per start and the device restarts after provisioning fails, so they are not freed.
             auto datStr = GetDat();
+            static network_prov_security2_params_t securityParams = {};
+            char *salt = nullptr;
+            char *verifier = nullptr;
+            int verifierLength = 0;
+            err = esp_srp_gen_salt_verifier(PROV_SECURITY2_USERNAME, strlen(PROV_SECURITY2_USERNAME), datStr.c_str(),
+                                            datStr.length(), &salt, PROV_SECURITY2_SALT_LENGTH, &verifier, &verifierLength);
+            if (Error::CheckAppendName(err, TAG, "An error occured when preparing provisioning security 2"))
+                return err;
+            securityParams.salt = salt;
+            securityParams.salt_len = PROV_SECURITY2_SALT_LENGTH;
+            securityParams.verifier = verifier;
+            securityParams.verifier_len = static_cast<uint16_t>(verifierLength);
             auto serviceName = GetDeviceServiceName();
             // Extra endpoint for configuration from the app (which server to use); create before starting.
             err = network_prov_mgr_endpoint_create(PROV_CONFIG_ENDPOINT);
             Error::Check(err, TAG);
 
-            err = network_prov_mgr_start_provisioning(security, datStr.c_str(), serviceName.c_str(), datStr.c_str());
+            err = network_prov_mgr_start_provisioning(NETWORK_PROV_SECURITY_2, &securityParams, serviceName.c_str(), datStr.c_str());
             if (Error::Check(err, TAG))
                 return err;
 
