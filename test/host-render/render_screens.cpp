@@ -142,15 +142,15 @@ namespace
 			// The device menu (DeviceMenu, 21-11): main menu, the Status and Batterij pages, a confirmation.
 			{"30-device-menu", [](ScreenLayout &l)
 			 {
-				 l.DrawMenu({"Menu", "Smartphones", "Status", "Batterij", "Nu meten", "Scherm verversen", "Info",
-							 "Wifi opnieuw", "Herstarten", "terug"},
+				 l.DrawMenu({"Menu", "Smartphones", "Status", "Batterij", "Batterijpiep", "Nu meten", "Scherm verversen",
+							 "Info", "Wifi opnieuw", "Uitzetten", "Herstarten", "terug"},
 							1);
 			 }},
 			{"31-device-menu-bottom", [](ScreenLayout &l)
 			 {
-				 l.DrawMenu({"Menu", "Smartphones", "Status", "Batterij", "Nu meten", "Scherm verversen", "Info",
-							 "Wifi opnieuw", "Herstarten", "terug"},
-							8);
+				 l.DrawMenu({"Menu", "Smartphones", "Status", "Batterij", "Batterijpiep", "Nu meten", "Scherm verversen",
+							 "Info", "Wifi opnieuw", "Uitzetten", "Herstarten", "terug"},
+							10);
 			 }},
 			{"32-menu-status", [](ScreenLayout &l)
 			 {
@@ -169,6 +169,15 @@ namespace
 			 { l.DrawMessage("Status", {"Wifi: Fritz!Box 7590 VR gastnetwerk"}, "indrukken: terug"); }},
 			{"34-menu-confirm-wifi", [](ScreenLayout &l)
 			 { l.DrawMenu({"Wifi opnieuw?", "Nee", "Ja, wifi vergeten"}, 1); }},
+			{"37-menu-confirm-off", [](ScreenLayout &l)
+			 { l.DrawMenu({"Uitzetten?", "Nee", "Ja, uitzetten"}, 2); }},
+			{"38-menu-switching-off", [](ScreenLayout &l)
+			 {
+				 l.DrawMessage("Uitzetten",
+							   {"De module meet en verstuurt niets meer, ook niet aan de USB-kabel.",
+								"Weer aan: druk kort op de aan/uit-knop."},
+							   "");
+			 }},
 			{"35-status-three-tiles-wide", [](ScreenLayout &l)
 			 {
 				 ScreenLayout::Status s;

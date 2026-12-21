@@ -367,6 +367,38 @@ namespace GenericESP32Firmware
             Screen::Instance().PrepareForPowerOff();
             M5StackCoreInk::SwitchOff();
         }
+
+        // The power button and the button on top. Once the menu runs (after provisioning) they only open it, briefly
+        // or held: switching off and a Wi-Fi reset are menu items with a confirmation (Uitzetten, Wifi opnieuw), so a
+        // participant who holds a button does not lose the module by accident. Before that there is no menu and the
+        // long presses keep their actions: switching off a freshly flashed module, a Wi-Fi reset when activating fails.
+        void OpenMenuButton()
+        {
+            if (DeviceMenu::IsStarted())
+                DeviceMenu::Open();
+        }
+
+        void OnOffHeld()
+        {
+            if (DeviceMenu::IsStarted())
+            {
+                ESP_LOGI(TAG, "Power button held: opening the menu (switch off with Uitzetten).");
+                DeviceMenu::Open();
+                return;
+            }
+            PowerOff();
+        }
+
+        void TopButtonHeld()
+        {
+            if (DeviceMenu::IsStarted())
+            {
+                ESP_LOGI(TAG, "Button on top held: opening the menu (Wi-Fi reset with Wifi opnieuw).");
+                DeviceMenu::Open();
+                return;
+            }
+            ResetWireless();
+        }
 #endif // M5STACK_COREINK
 
         /**
@@ -730,14 +762,18 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
             auto err = M5StackCoreInk::InitializeGPIO();
 
-            err = Buttons::ButtonPressHandler::AddButton(BUTTON_ON_OFF, "On-off button", 0, nullptr, PowerOff);
-            if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_WIFI_RESET to handler"))
+            err = Buttons::ButtonPressHandler::AddButton(BUTTON_ON_OFF, "On-off button", 0, OpenMenuButton, OnOffHeld);
+            if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_ON_OFF to handler"))
                 return err;
 #endif // M5STACK_COREINK
             if (Error::CheckAppendName(err, TAG, "An error occured when initializing GPIO"))
                 return err;
 
+#ifdef M5STACK_COREINK
+            err = Buttons::ButtonPressHandler::AddButton(BUTTON_WIFI_RESET, "Button on top", 0, OpenMenuButton, TopButtonHeld);
+#else
             err = Buttons::ButtonPressHandler::AddButton(BUTTON_WIFI_RESET, "Wi-Fi reset", 0, nullptr, ResetWireless);
+#endif // M5STACK_COREINK
             if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_WIFI_RESET to handler"))
                 return err;
 #endif // CONFIG_NFH_CUSTOM_GPIO
@@ -2085,6 +2121,11 @@ namespace GenericESP32Firmware
             lines.push_back("Mislukt op rij: " + std::to_string(failures));
         lines.push_back("Onverzonden: " + std::to_string(SecureUpload::PersistentStore::GetInstance().Pending()));
         return lines;
+    }
+
+    void SwitchOff()
+    {
+        PowerOff();
     }
 
     std::vector<std::string> MenuBatteryLines()
