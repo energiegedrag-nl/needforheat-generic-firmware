@@ -17,8 +17,44 @@
 #include <cstdlib>
 #include <string>
 
+// Resting voltage at or below which a module on battery uploads once more and switches itself off; a build flag can set
+// another limit. It keeps the LiPo above 3.5 V: there the BatteryBASE's U3 starts a charge by itself, also from cells
+// the firmware found empty, which are then cut (U4, 2.8 V), recover and start again (its design.md § 2). U3 only
+// releases at 3.7 V, so one dip during a Wi-Fi peak is enough: the limit needs room for that. It also keeps the LiPo
+// away from a deep discharge (a module ran on to 2.63 V on 30-11-2026).
+#ifndef NFH_BATTERY_SWITCH_OFF_V
+#define NFH_BATTERY_SWITCH_OFF_V 3.60
+#endif
+
 namespace BatteryMonitor
 {
+	constexpr double SWITCH_OFF_V = NFH_BATTERY_SWITCH_OFF_V;
+	constexpr double SWITCH_OFF_AT_ONCE_V = 3.50; // no second reading needed any more
+	constexpr double PLAUSIBLE_V = 2.0;			  // below this the reading failed: the CoreInk does not run on it
+
+	/**
+	 * Whether a module with this resting voltage (at boot, before Wi-Fi) has to switch off after this round. One low
+	 * reading is not enough, since it then stays off until someone acts: the next round on battery must be low too,
+	 * unless the voltage is at or below SWITCH_OFF_AT_ONCE_V. onBattery: the RTC alarm switched the module on, so it was
+	 * off (a start by hand or USB never switches off). charging: a BatteryBASE charges the LiPo.
+	 * low: an earlier reading was low; kept by the caller between rounds (NVS) and updated here.
+	 */
+	inline bool SwitchOffDue(double rest_V, bool onBattery, bool charging, bool &low)
+	{
+		if (rest_V < PLAUSIBLE_V)
+			return false;
+		if (charging || rest_V > SWITCH_OFF_V)
+		{
+			low = false;
+			return false;
+		}
+		if (!onBattery)
+			return false;
+		const bool due = low || rest_V <= SWITCH_OFF_AT_ONCE_V;
+		low = true;
+		return due;
+	}
+
 	/** Battery and energy model of a device type. */
 	struct Model
 	{
@@ -31,7 +67,8 @@ namespace BatteryMonitor
 		// such differences per device (up to MAX_FACTOR).
 		double perHour_J = 34.0;
 		double emptySoc = 0.005;	// below this the cell is treated as empty (3.40 V: about 40 minutes left)
-		double criticalSoc = 0.025; // past the knee (3.60 V, about 3 hours left): at least Critical, whatever the hours say
+		double criticalSoc = 0.033; // past the knee (3.65 V, about 4 hours left in the 2022 test): at least Critical, whatever
+									// the hours say. Above the voltage where a module switches itself off, so the warning comes first.
 	};
 
 	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default
@@ -393,5 +430,16 @@ namespace BatteryMonitor
 		s.chargeHours = chargeHours;
 		s.learnFrom = learnFrom;
 		return true;
+	}
+
+	/**
+	 * Time for a beep series? Every round while the battery is nearly empty or empty, at a local hour from 8 to 21 h:
+	 * at night a beep in a living room does more harm than an empty battery. sinceLast_s: since the last beep in this
+	 * boot, < 0 for none; a redraw of the screen in the same round (after the menu) does not beep again.
+	 */
+	inline bool BeepDue(Level level, int localHour, double sinceLast_s)
+	{
+		return (level == Level::Critical || level == Level::Empty) && localHour >= 8 && localHour < 21 &&
+			   (sinceLast_s < 0 || sinceLast_s >= 300);
 	}
 } // namespace BatteryMonitor

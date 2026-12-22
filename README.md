@@ -28,6 +28,7 @@ Besides the measurements of the device firmware, the library uploads:
 |---|---|---|---|---|
 | `heartbeat` | | `%d` | 10 min | counter within one start of the ESP32; 1 in every round on a device that switches off between rounds |
 | `battery_voltage__V` | V | `%.2f` | 10 min | CoreInk: battery voltage |
+| `battery_voltage_boot__V` | V | `%.3f` | 10 min | CoreInk on battery, not while a BatteryBASE charges it: battery voltage at rest, read at boot before Wi-Fi |
 | `battery_soc__0` | [-] | `%.2f` | 10 min | CoreInk: state of charge, 0–1, from the voltage |
 | `battery_remaining__h` | h | `%.1f` | 10 min | CoreInk on battery: estimated hours left |
 | `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` | V, A, [-] | | 10 min | CoreInk with an M5Stack BatteryBASE: cell voltage, charge current, starts |

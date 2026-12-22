@@ -27,7 +27,7 @@ On a device that switches off between rounds, every round is a new start, so `he
 
 ### Battery
 
-The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps when the battery is nearly empty. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
+The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps every round while the battery is nearly empty (from about 3.65 V), between 8 and 21 h local time. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
 
 ## Writing a task
 

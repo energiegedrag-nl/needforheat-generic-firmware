@@ -1785,6 +1785,8 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
         if (!rtc_woken_by_alarm())
             return true; // a start by hand (power button, reset, flashing) uploads
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            return true; // it switches off after this round: send what waits, whatever the schedule or the backoff
 #endif
         std::string reported;
         if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
@@ -2248,6 +2250,9 @@ namespace GenericESP32Firmware
         }
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            return; // the last screen comes at the switch-off ("Batterij leeg"): no second refresh now
+
         // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
         // battery is nearly or completely empty (e-ink keeps that image when the device stops).
         BatteryMonitor::Reading battery;
@@ -2256,12 +2261,12 @@ namespace GenericESP32Firmware
         {
             if (status.battery < 0)
                 status.battery = battery.usb ? 5 : battery.charging ? 6 : battery.bars;
+            // If switched on in the menu: a beep series every round while (nearly) empty, not at night (22-12-2026:
+            // until then one series, which never came when the battery became nearly empty at night).
+            if (synchronised && M5CoreInkSpecific::TakeBatteryBeep(today.tm_hour))
+                Buzzer::Buzz(150, 3);
             if (battery.level == BatteryMonitor::Level::Critical)
             {
-                // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep
-                // in a living room at night does more harm than an empty battery.
-                if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
-                    Buzzer::Buzz(150, 3);
                 Screen::Instance().DisplayMessage("Batterij bijna leeg",
                                         battery.extraHours >= 0
                                             ? std::vector<std::string>{"Vervang de AAA-batterijen", "of sluit de USB-voeding aan."}
