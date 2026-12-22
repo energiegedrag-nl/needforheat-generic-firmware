@@ -267,6 +267,10 @@ namespace M5StackCoreInk
         if (M5CoreInkSpecific::LastRoundOnBattery())
             SwitchOffBatteryEmpty(); // does not return
 
+        // The device firmware may want to stay on a while (charging from the P1 port). The menu may be opened meanwhile.
+        if (Scheduler::RunBeforePowerOff(nextTaskTime_s) || WaitWhileDialInUse(nextTaskTime_s))
+            return;
+
         // Calculate remaining time until nextTaskTime_s.
         time_t inactiveTime_s = nextTaskTime_s - time(nullptr);
 

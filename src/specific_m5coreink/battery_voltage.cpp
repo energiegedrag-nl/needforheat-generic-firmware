@@ -30,6 +30,7 @@ namespace M5CoreInkSpecific
         // learning points and factors would be wrong for the Brains4Buildings model.
         constexpr const char *NVS_KEY = "battery3";
         constexpr const char *NVS_KEY_BEEP = "battery_beep"; // "1": beep when nearly empty
+        constexpr const char *NVS_KEY_CHARGER = "other_charger"; // "1": the device firmware's own charger can charge
         constexpr const char *NVS_KEY_LOW = "battery_low";	 // "1": the last resting voltage on battery was low
         constexpr int64_t BOOT_READING_VALID_US = 120 * 1000000LL;
 
@@ -47,6 +48,7 @@ namespace M5CoreInkSpecific
         bool s_lastRound = false;      // this boot: switch off after the round (SwitchOffDue)
         int64_t s_beepUs = -1;        // esp_timer time of the last beep in this boot; -1: none
         bool s_knownOnBattery = false; // this boot: the RTC alarm switched the device on (so it was off, on battery)
+        bool s_otherCharger = false;   // the device firmware's own charger can charge (SetOtherCharger; kept in NVS)
         bool s_externalPower = false;  // a power-off did not happen: USB holds the power on (until the next start)
         bool s_bbaseCharging = false;  // this boot: a BatteryBASE charges the LiPo (its voltage is not a resting one)
 
@@ -119,12 +121,12 @@ namespace M5CoreInkSpecific
             {
                 BatteryMonitor::State copy = s_state;
                 s_reading = BatteryMonitor::Update(copy, voltage, 0, s_model, dirty, s_knownOnBattery,
-                                                   s_externalPower, cells_J, s_bbaseCharging);
+                                                   s_externalPower || s_otherCharger, cells_J, s_bbaseCharging);
                 dirty = false;
             }
             else
                 s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty, s_knownOnBattery,
-                                                   s_externalPower, cells_J, s_bbaseCharging);
+                                                   s_externalPower || s_otherCharger, cells_J, s_bbaseCharging);
             s_haveReading = true;
             if (dirty)
             {
@@ -164,7 +166,7 @@ namespace M5CoreInkSpecific
             const bool lowBefore = NVS::Get(NVS_NAMESPACE, NVS_KEY_LOW, text) == ESP_OK && text == "1";
             bool low = lowBefore;
             std::lock_guard<std::mutex> lock(s_mutex);
-            s_lastRound = BatteryMonitor::SwitchOffDue(rest_V, s_knownOnBattery, charging, low);
+            s_lastRound = BatteryMonitor::SwitchOffDue(rest_V, s_knownOnBattery, charging || s_otherCharger, low);
             if (low != lowBefore)
             {
                 auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_LOW, std::string(low ? "1" : "0"));
@@ -184,9 +186,13 @@ namespace M5CoreInkSpecific
         bool bbase = BatteryBaseDriver::Probe();
         bool bbaseCharging = bbase && BatteryBaseDriver::GetStatus().charging;
 
+        std::string charger;
+        const bool otherCharger = NVS::Get(NVS_NAMESPACE, NVS_KEY_CHARGER, charger) == ESP_OK && charger == "1";
+
         bool usb = false;
         {
             std::lock_guard<std::mutex> lock(s_mutex);
+            s_otherCharger = otherCharger;
             s_knownOnBattery = rtc_woken_by_alarm();
             s_bbaseCharging = bbaseCharging;
             UpdateLocked(voltage);
@@ -215,7 +221,26 @@ namespace M5CoreInkSpecific
     bool LastRoundOnBattery()
     {
         std::lock_guard<std::mutex> lock(s_mutex);
-        return s_lastRound && !s_externalPower;
+        return s_lastRound && !s_externalPower && !s_otherCharger;
+    }
+
+    void SetOtherCharger(bool canCharge)
+    {
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            if (canCharge != s_otherCharger)
+            {
+                ESP_LOGI(TAG, "The device's own charger can %s.", canCharge ? "charge: counts as external power" : "not charge");
+                s_otherCharger = canCharge;
+                auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_CHARGER, std::string(canCharge ? "1" : "0"));
+                if (err != ESP_OK)
+                    ESP_LOGW(TAG, "Could not store the charger state: %s", esp_err_to_name(err));
+                if (s_haveReading)
+                    UpdateLocked(s_reading.voltage);
+            }
+        }
+        if (canCharge)
+            BatteryBaseDriver::Inhibit(); // one charger at a time; released when the module switches off
     }
 
     void SetExternalPower()
@@ -317,6 +342,6 @@ namespace M5CoreInkSpecific
             secureUploadQueue.AddMeasurement(remainingMeasurement);
         }
 
-        BatteryBaseDriver::AddMeasurements();
+        BatteryBaseDriver::AddMeasurements(reading.usb || ExternalPower());
     }
 } // namespace M5CoreInkSpecific

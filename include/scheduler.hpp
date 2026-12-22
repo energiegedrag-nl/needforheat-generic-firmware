@@ -186,4 +186,16 @@ namespace Scheduler
 	 * rounds). Returns true when woken by RequestRunNow().
 	 */
 	bool DelayOrRunNow(TickType_t ticks);
+
+	/**
+	 * Device firmware can keep a CoreInk on after a round, for example to charge its cell from the P1 port. The hook
+	 * runs in the scheduler task when all tasks have finished (so after the upload) and before the module switches off;
+	 * nextRound: when the next round starts. Wait in it with DelayOrRunNow and return true when that returns true (a
+	 * round has to start now), else false. Not called in the last round before a switch-off at a low battery.
+	 */
+	using BeforePowerOffHook = bool (*)(time_t nextRound);
+	void SetBeforePowerOff(BeforePowerOffHook hook);
+
+	/** Runs the hook, if any; true: do not switch off, a round starts now. Used by the platform code. */
+	bool RunBeforePowerOff(time_t nextRound);
 } // namespace Scheduler

@@ -85,6 +85,33 @@ int main()
 		Check(OnRest(fail, 4.38, t0 + 600, CellsModel(), &newSet) && newSet && !fail.exhausted && Left_mAh(fail) > 0,
 			  "new cells clear exhausted");
 
+		// Device 8, 22-12-2026: the charge ran at boot (59.9 mA) and was gone at the measurement (0.7 mA).
+		CellsState inRound;
+		OnRest(inRound, 3.40, t0);
+		CellsState running = inRound, stopped = inRound, tail = inRound, full2 = inRound, unread = inRound;
+		Check(OnCutInRound(inRound, 0.0599, 0.0007, 3.70) && inRound.exhausted && Near(Left_mAh(inRound), 0),
+			  "cut within the round: empty");
+		Check(!OnCutInRound(inRound, 0.0599, 0.0007, 3.70), "again: no change");
+		Check(!OnCutInRound(running, 0.0599, 0.0598, 3.70), "still charging: not cut");
+		Check(!OnCutInRound(stopped, 0, 0.0007, 3.70), "no charge ran: not cut");
+		Check(!OnCutInRound(tail, 0.030, 0.0007, 4.05), "ended at 30 mA: a normal end");
+		Check(!OnCutInRound(full2, 0.0599, 0.0007, 4.12), "the LiPo full: not cut");
+		Check(!OnCutInRound(unread, 0.0599, -1, 3.70), "current not read: unknown");
+
+		// The same day: an empty set taken out for three days and put back.
+		CellsState back;
+		OnRest(back, 3.55, t0);
+		back.used_mAh = 532.5;
+		back.exhausted = true;
+		newSet = true;
+		Check(!OnRest(back, 0.010, t0 + 600, CellsModel(), &newSet) && !newSet && Near(back.lastRest_V, 3.55),
+			  "no cells in the holder: no resting voltage");
+		OnRest(back, 3.60, t0 + 3 * 86400, CellsModel(), &newSet);
+		Check(!newSet && back.exhausted && Near(back.used_mAh, 532.5), "the same empty cells put back: still empty");
+		Check(OnRest(back, 4.35, t0 + 4 * 86400, CellsModel(), &newSet) && newSet && !back.exhausted, "charged cells: a new set");
+		CellsState holder;
+		Check(!OnRest(holder, 0.010, t0) && holder.lowestRest_V < 0, "never any cells: no set");
+
 		CellsState nimh;
 		OnRest(nimh, 3.40, t0);
 		Check(!nimh.exhausted && Left_mAh(nimh) > 0, "NiMH at 3.40 V: not empty");
