@@ -1785,6 +1785,8 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
         if (!rtc_woken_by_alarm())
             return true; // a start by hand (power button, reset, flashing) uploads
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            return true; // it switches off after this round: send what waits, whatever the schedule or the backoff
 #endif
         std::string reported;
         if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
@@ -2247,6 +2249,9 @@ namespace GenericESP32Firmware
                 status.tiles.emplace_back("icon:person", persons >= 0 ? std::to_string(persons) : std::string("-"));
         }
 #endif // CONFIG_NFH_PRESENCE_DETECTION
+
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            return; // the last screen comes at the switch-off ("Batterij leeg"): no second refresh now
 
         // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
         // battery is nearly or completely empty (e-ink keeps that image when the device stops).
