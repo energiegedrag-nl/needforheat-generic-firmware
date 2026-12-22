@@ -31,7 +31,8 @@ namespace BatteryMonitor
 		// such differences per device (up to MAX_FACTOR).
 		double perHour_J = 34.0;
 		double emptySoc = 0.005;	// below this the cell is treated as empty (3.40 V: about 40 minutes left)
-		double criticalSoc = 0.025; // past the knee (3.60 V, about 3 hours left): at least Critical, whatever the hours say
+		double criticalSoc = 0.033; // past the knee (3.65 V, about 4 hours left in the 2022 test): at least Critical, whatever
+									// the hours say. Above the voltage where a module switches itself off, so the warning comes first.
 	};
 
 	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default
@@ -396,24 +397,13 @@ namespace BatteryMonitor
 	}
 
 	/**
-	 * Does a beep wait after this reading? It starts to wait when the battery becomes nearly empty (or empty at once),
-	 * keeps waiting while it stays so (at night the caller holds it back), and lapses once the battery is charged.
+	 * Time for a beep series? Every round while the battery is nearly empty or empty, at a local hour from 8 to 21 h:
+	 * at night a beep in a living room does more harm than an empty battery. sinceLast_s: since the last beep in this
+	 * boot, < 0 for none; a redraw of the screen in the same round (after the menu) does not beep again.
 	 */
-	inline bool BeepWaits(Level before, Level now, bool waiting)
+	inline bool BeepDue(Level level, int localHour, double sinceLast_s)
 	{
-		const auto low = [](Level l) { return l == Level::Critical || l == Level::Empty; };
-		return low(now) && (waiting || !low(before));
+		return (level == Level::Critical || level == Level::Empty) && localHour >= 8 && localHour < 21 &&
+			   (sinceLast_s < 0 || sinceLast_s >= 300);
 	}
-
-	/**
-	 * Empty: beep every round, not once (the device is about to stop). sinceLast_s: since the last beep in this boot,
-	 * < 0 for none; a redraw of the screen in the same round (after the menu) does not beep again.
-	 */
-	inline bool BeepAgain(Level now, double sinceLast_s)
-	{
-		return now == Level::Empty && (sinceLast_s < 0 || sinceLast_s >= 300);
-	}
-
-	/** May the device beep at this local hour? Not at night: that does more harm than an empty battery. */
-	inline bool BeepHour(int hour) { return hour >= 8 && hour < 21; }
 } // namespace BatteryMonitor

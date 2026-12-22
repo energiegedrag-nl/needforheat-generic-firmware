@@ -322,20 +322,14 @@ int main()
 	Check(!Parse("", c) && !Parse("3.9,1,0.5,1.0", c) && !Parse("3.9,1,0.5,1.0,3x", c) && !Parse("3.9,1,0.5,99,3", c) && !Parse("3.9,1,0.5,0.01,3", c),
 		  "parse rejects garbage");
 
-	// The beep: once when nearly empty, held back at night, lapsed when charged.
-	{
-		Check(BeepWaits(Level::Today, Level::Critical, false), "beep: becomes nearly empty");
-		Check(BeepWaits(Level::Today, Level::Empty, false), "beep: empty at once");
-		Check(BeepWaits(Level::Critical, Level::Critical, true), "beep: held back, still waiting");
-		Check(BeepWaits(Level::Critical, Level::Empty, true), "beep: held back, still waiting when empty");
-		Check(!BeepWaits(Level::Critical, Level::Critical, false), "beep: only once");
-		Check(!BeepWaits(Level::Critical, Level::Empty, false), "beep: not again when empty");
-		Check(!BeepWaits(Level::Critical, Level::Today, true), "beep: lapses when charged");
-		Check(BeepAgain(Level::Empty, -1) && BeepAgain(Level::Empty, 600), "beep: every round when empty");
-		Check(!BeepAgain(Level::Empty, 20), "beep: not again on a redraw in the same round");
-		Check(!BeepAgain(Level::Critical, -1) && !BeepAgain(Level::Critical, 600), "beep: nearly empty, not every round");
-		Check(!BeepHour(7) && BeepHour(8) && BeepHour(20) && !BeepHour(21) && !BeepHour(0), "beep: from 8 to 21 h");
-	}
+	Check(LevelFor(30, SocFromVoltage(3.65), m, Level::Ok) == Level::Critical, "3.65 V: critical");
+	Check(LevelFor(30, SocFromVoltage(3.67), m, Level::Ok) != Level::Critical, "3.67 V: not yet critical");
+
+	Check(BeepDue(Level::Critical, 8, -1) && BeepDue(Level::Empty, 20, -1), "beep by day when (nearly) empty");
+	Check(BeepDue(Level::Critical, 12, 600), "beep every round");
+	Check(!BeepDue(Level::Critical, 12, 20), "no second beep on a redraw in the same round");
+	Check(!BeepDue(Level::Critical, 7, -1) && !BeepDue(Level::Empty, 21, -1) && !BeepDue(Level::Empty, 0, -1), "no beep at night");
+	Check(!BeepDue(Level::Today, 12, -1) && !BeepDue(Level::Usb, 12, -1), "no beep before nearly empty or on USB");
 
 	if (failures)
 	{

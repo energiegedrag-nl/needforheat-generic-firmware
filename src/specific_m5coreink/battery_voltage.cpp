@@ -29,7 +29,6 @@ namespace M5CoreInkSpecific
         // learning points and factors would be wrong for the Brains4Buildings model.
         constexpr const char *NVS_KEY = "battery3";
         constexpr const char *NVS_KEY_BEEP = "battery_beep"; // "1": beep when nearly empty
-        constexpr const char *NVS_KEY_BEEP_WAITS = "beep_waits"; // "1": a beep held back at night (RAM is lost between rounds)
         constexpr int64_t BOOT_READING_VALID_US = 120 * 1000000LL;
 
         static bool s_initialized = false;
@@ -42,9 +41,7 @@ namespace M5CoreInkSpecific
         BatteryMonitor::Reading s_reading;
         bool s_haveReading = false;
         int64_t s_bootReadingUs = -1; // esp_timer time of the reading at boot; -1: none
-        bool s_beepPending = false;   // became Critical or Empty; TakeBatteryBeep clears it
         int64_t s_beepUs = -1;        // esp_timer time of the last beep in this boot; -1: none
-        bool s_beepStored = false;    // what NVS_KEY_BEEP_WAITS says, to write only changes
         bool s_knownOnBattery = false; // this boot: the RTC alarm switched the device on (so it was off, on battery)
         bool s_externalPower = false;  // a power-off did not happen: USB holds the power on (until the next start)
         bool s_bbaseCharging = false;  // this boot: a BatteryBASE charges the LiPo (its voltage is not a resting one)
@@ -98,18 +95,6 @@ namespace M5CoreInkSpecific
             return static_cast<float>(sum_mV) / count * 25.1f / 5.1f / 1000.0f;
         }
 
-        /** Keep a held-back beep for the next rounds; writes only changes. The caller holds s_mutex. */
-        void StoreBeepWaits(bool waits)
-        {
-            if (waits == s_beepStored)
-                return;
-            auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_BEEP_WAITS, std::string(waits ? "1" : "0"));
-            if (err != ESP_OK)
-                ESP_LOGW(TAG, "Could not store the waiting beep: %s", esp_err_to_name(err));
-            else
-                s_beepStored = waits;
-        }
-
         /** Update the monitor with a voltage; the caller holds s_mutex. */
         void UpdateLocked(double voltage)
         {
@@ -118,13 +103,9 @@ namespace M5CoreInkSpecific
                 std::string text;
                 if (NVS::Get(NVS_NAMESPACE, NVS_KEY, text) == ESP_OK && !BatteryMonitor::Parse(text, s_state))
                     ESP_LOGW(TAG, "Ignoring unreadable battery state in NVS: %s", text.c_str());
-                std::string waits;
-                s_beepStored = NVS::Get(NVS_NAMESPACE, NVS_KEY_BEEP_WAITS, waits) == ESP_OK && waits == "1";
-                s_beepPending = s_beepStored;
                 s_stateLoaded = true;
             }
 
-            const BatteryMonitor::Level before = s_state.level;
             time_t now = time(nullptr);
             // A BatteryBASE's cells will refill the LiPo: their energy adds to the hours left (-1: none).
             const double cells_J = BatteryBaseDriver::CellsLeft_J();
@@ -140,10 +121,6 @@ namespace M5CoreInkSpecific
                 s_reading = BatteryMonitor::Update(s_state, voltage, now, s_model, dirty, s_knownOnBattery,
                                                    s_externalPower, cells_J, s_bbaseCharging);
             s_haveReading = true;
-            s_beepPending = BatteryMonitor::BeepWaits(before, s_reading.level, s_beepPending);
-            if (!s_beepPending)
-                StoreBeepWaits(false); // charged before the beep came
-
             if (dirty)
             {
                 auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY, BatteryMonitor::Serialize(s_state));
@@ -260,24 +237,15 @@ namespace M5CoreInkSpecific
             ESP_LOGW(TAG, "Could not store the beep setting: %s", esp_err_to_name(err));
     }
 
-    bool TakeBatteryBeep(bool goodMoment)
+    bool TakeBatteryBeep(int localHour)
     {
         std::lock_guard<std::mutex> lock(s_mutex);
-        const double sinceLast_s = s_beepUs < 0 ? -1 : (esp_timer_get_time() - s_beepUs) / 1e6;
-        const bool again = s_haveReading && BatteryMonitor::BeepAgain(s_reading.level, sinceLast_s);
-        if (!s_beepPending && !again)
+        const int64_t now_us = esp_timer_get_time();
+        const double sinceLast_s = s_beepUs < 0 ? -1 : (now_us - s_beepUs) / 1e6;
+        if (!s_haveReading || !BatteryMonitor::BeepDue(s_reading.level, localHour, sinceLast_s) || !GetBatteryBeep())
             return false;
-        const bool on = GetBatteryBeep();
-        if (on && !goodMoment)
-        {
-            StoreBeepWaits(true);
-            return false;
-        }
-        s_beepPending = false;
-        StoreBeepWaits(false);
-        if (on)
-            s_beepUs = esp_timer_get_time();
-        return on;
+        s_beepUs = now_us;
+        return true;
     }
 
     void BatteryVoltageTask(void *taskInfo)

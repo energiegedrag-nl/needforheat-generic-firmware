@@ -2256,11 +2256,9 @@ namespace GenericESP32Firmware
         {
             if (status.battery < 0)
                 status.battery = battery.usb ? 5 : battery.charging ? 6 : battery.bars;
-            // If switched on in the menu: one beep series when it becomes nearly empty, and one every round when it is
-            // empty. Not at night: the first one then waits for the first round from 8 h on (22-12-2026: until then a
-            // beep that fell at night never came).
-            if ((battery.level == BatteryMonitor::Level::Critical || battery.level == BatteryMonitor::Level::Empty) &&
-                M5CoreInkSpecific::TakeBatteryBeep(synchronised && BatteryMonitor::BeepHour(today.tm_hour)))
+            // If switched on in the menu: a beep series every round while (nearly) empty, not at night (22-12-2026:
+            // until then one series, which never came when the battery became nearly empty at night).
+            if (synchronised && M5CoreInkSpecific::TakeBatteryBeep(today.tm_hour))
                 Buzzer::Buzz(150, 3);
             if (battery.level == BatteryMonitor::Level::Critical)
             {
