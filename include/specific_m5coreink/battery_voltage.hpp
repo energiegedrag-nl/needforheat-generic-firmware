@@ -44,8 +44,10 @@ namespace M5CoreInkSpecific
     void SetBatteryBeep(bool on);
 
     /**
-     * True once after the battery became nearly empty (level Critical), when the beep is on. The caller beeps, and
-     * decides whether it is a good moment (not at night).
+     * Time to beep? Only when the beep is on; the caller beeps. Once after the battery became nearly empty (level
+     * Critical), and every round while it is empty (level Empty).
+     * goodMoment false (at night, or no clock yet): the single beep waits, also while the device is off between rounds, until
+     * a call at a good moment. It lapses when the battery is charged first.
      */
-    bool TakeBatteryBeep();
+    bool TakeBatteryBeep(bool goodMoment);
 } // namespace M5CoreInkSpecific

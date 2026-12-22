@@ -2256,12 +2256,14 @@ namespace GenericESP32Firmware
         {
             if (status.battery < 0)
                 status.battery = battery.usb ? 5 : battery.charging ? 6 : battery.bars;
+            // If switched on in the menu: one beep series when it becomes nearly empty, and one every round when it is
+            // empty. Not at night: the first one then waits for the first round from 8 h on (22-12-2026: until then a
+            // beep that fell at night never came).
+            if ((battery.level == BatteryMonitor::Level::Critical || battery.level == BatteryMonitor::Level::Empty) &&
+                M5CoreInkSpecific::TakeBatteryBeep(synchronised && BatteryMonitor::BeepHour(today.tm_hour)))
+                Buzzer::Buzz(150, 3);
             if (battery.level == BatteryMonitor::Level::Critical)
             {
-                // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep
-                // in a living room at night does more harm than an empty battery.
-                if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
-                    Buzzer::Buzz(150, 3);
                 Screen::Instance().DisplayMessage("Batterij bijna leeg",
                                         battery.extraHours >= 0
                                             ? std::vector<std::string>{"Vervang de AAA-batterijen", "of sluit de USB-voeding aan."}

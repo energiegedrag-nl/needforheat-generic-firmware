@@ -322,6 +322,21 @@ int main()
 	Check(!Parse("", c) && !Parse("3.9,1,0.5,1.0", c) && !Parse("3.9,1,0.5,1.0,3x", c) && !Parse("3.9,1,0.5,99,3", c) && !Parse("3.9,1,0.5,0.01,3", c),
 		  "parse rejects garbage");
 
+	// The beep: once when nearly empty, held back at night, lapsed when charged.
+	{
+		Check(BeepWaits(Level::Today, Level::Critical, false), "beep: becomes nearly empty");
+		Check(BeepWaits(Level::Today, Level::Empty, false), "beep: empty at once");
+		Check(BeepWaits(Level::Critical, Level::Critical, true), "beep: held back, still waiting");
+		Check(BeepWaits(Level::Critical, Level::Empty, true), "beep: held back, still waiting when empty");
+		Check(!BeepWaits(Level::Critical, Level::Critical, false), "beep: only once");
+		Check(!BeepWaits(Level::Critical, Level::Empty, false), "beep: not again when empty");
+		Check(!BeepWaits(Level::Critical, Level::Today, true), "beep: lapses when charged");
+		Check(BeepAgain(Level::Empty, -1) && BeepAgain(Level::Empty, 600), "beep: every round when empty");
+		Check(!BeepAgain(Level::Empty, 20), "beep: not again on a redraw in the same round");
+		Check(!BeepAgain(Level::Critical, -1) && !BeepAgain(Level::Critical, 600), "beep: nearly empty, not every round");
+		Check(!BeepHour(7) && BeepHour(8) && BeepHour(20) && !BeepHour(21) && !BeepHour(0), "beep: from 8 to 21 h");
+	}
+
 	if (failures)
 	{
 		std::printf("%d failure(s)\n", failures);
