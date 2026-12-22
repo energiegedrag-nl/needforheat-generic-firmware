@@ -182,6 +182,12 @@ namespace GenericESP32Firmware
 
     /** The info QR code (link to the manual) on the screen, for "Info" in the device menu. */
     void ShowInfoQR();
+
+    /**
+     * Switch off on purpose, for "Uitzetten" in the device menu: no RTC alarm, a long beep, the info QR code; the module
+     * stays off until the power button is pressed, also on USB. Does not return.
+     */
+    void SwitchOff();
 #endif
 
     /**

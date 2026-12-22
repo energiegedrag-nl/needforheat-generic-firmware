@@ -17,6 +17,7 @@
 #include <freertos/task.h>
 
 #include <util/delay.hpp>
+#include <specific_m5coreink/battery_base.hpp>
 #include <specific_m5coreink/battery_voltage.hpp>
 #include <specific_m5coreink/powerpin.h>
 #include <specific_m5coreink/rtc.h>
@@ -161,6 +162,29 @@ namespace M5StackCoreInk
         SleepWithPowerReleased(SWITCH_OFF_CHECK_s, false);
     }
 
+    /**
+     * After the last round on this charge: the final screen, no alarm, off. It stays off until the power button or USB.
+     * When the power is still there (USB plugged in meanwhile), the short timer restarts it and CheckWakeFromPowerOff
+     * finds the external power, so it measures on.
+     */
+    [[noreturn]] void SwitchOffBatteryEmpty()
+    {
+        ESP_LOGW(TAG, "Battery empty: switching off until USB or the power button.");
+        rtc_disable_alarm(); // the safety alarm of this start
+        Screen::Instance().DisplayMessage(
+            "Batterij leeg",
+            M5CoreInkSpecific::BatteryBaseDriver::GetStatus().present
+                ? std::vector<std::string>{"De module is uit.",
+                                           "Plaats nieuwe AAA-batterijen en druk op de aan-uitknop, of sluit USB aan."}
+                : std::vector<std::string>{"De module is uit.", "Sluit de USB-voeding aan; daarna meet de module weer."},
+            "");
+        Screen::Instance().PrepareForPowerOff();
+        RoundTrace::Mark(RoundTrace::SwitchedOff);
+        powerpin_reset();
+        s_deepSleepMagic = DEEP_SLEEP_MAGIC;
+        SleepWithPowerReleased(SWITCH_OFF_CHECK_s, false);
+    }
+
     void PowerOffFor(uint32_t delay_s)
     {
         ESP_LOGI(TAG, "Powering off for %lu s.", static_cast<unsigned long>(delay_s));
@@ -239,6 +263,9 @@ namespace M5StackCoreInk
     {
         if (WaitWhileDialInUse(nextTaskTime_s))
             return;
+
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            SwitchOffBatteryEmpty(); // does not return
 
         // Calculate remaining time until nextTaskTime_s.
         time_t inactiveTime_s = nextTaskTime_s - time(nullptr);

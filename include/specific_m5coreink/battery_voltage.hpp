@@ -9,6 +9,7 @@ namespace M5CoreInkSpecific
      *
      * Measures the battery voltage and adds it to the secure upload queue (battery_voltage__V), together with the
      * estimated state of charge (battery_soc__0) and, on battery, the estimated hours left (battery_remaining__h).
+     * On battery also the resting voltage read at boot (battery_voltage_boot__V).
      * With a BatteryBASE also its cell voltage, charge current and number of charges started (bbase_*).
      */
     void BatteryVoltageTask(void *taskInfo);
@@ -18,6 +19,12 @@ namespace M5CoreInkSpecific
      * On battery the CoreInk switches off between rounds, so this runs every round with the radio still off.
      */
     void BatteryAtBoot();
+
+    /**
+     * This round is the last on this charge (BatteryMonitor::SwitchOffDue, decided at boot): it uploads, and then the
+     * module switches off without an alarm. False on external power.
+     */
+    bool LastRoundOnBattery();
 
     /**
      * The device tried to switch itself off and is still running, with nothing else holding the power on (RTC INT
@@ -44,8 +51,8 @@ namespace M5CoreInkSpecific
     void SetBatteryBeep(bool on);
 
     /**
-     * True once after the battery became nearly empty (level Critical), when the beep is on. The caller beeps, and
-     * decides whether it is a good moment (not at night).
+     * Beep now? True when the beep is on and BatteryMonitor::BeepDue says so at this local hour; the caller beeps, and
+     * asks only when the clock is set.
      */
-    bool TakeBatteryBeep();
+    bool TakeBatteryBeep(int localHour);
 } // namespace M5CoreInkSpecific

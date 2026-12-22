@@ -27,7 +27,7 @@ On a device that switches off between rounds, every round is a new start, so `he
 
 ### Battery
 
-The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps when the battery is nearly empty. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
+The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps every round while the battery is nearly empty (from about 3.65 V), between 8 and 21 h local time. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
 
 ## Writing a task
 
@@ -67,4 +67,4 @@ The `SCD41Task` of the [living room module](https://github.com/energiegedrag-nl/
 
 ## Device menu (CoreInk)
 
-On the CoreInk the dial opens a menu: *Status*, *Batterij*, *Batterijpiep*, *Nu meten*, *Scherm verversen*, *Info*, *Wifi opnieuw*, *Herstarten*, and *Smartphones* with presence detection. Your firmware can add lines to the *Status* page with `DeviceMenu::AddStatusLine()`, and a deliberate action that is only possible before provisioning (such as calibrating a sensor outdoors) with `GenericESP32Firmware::SetPreProvisioningAction()`.
+On the CoreInk the dial opens a menu: *Status*, *Batterij*, *Batterijpiep*, *Nu meten*, *Scherm verversen*, *Info*, *Wifi opnieuw*, *Uitzetten*, *Herstarten*, and *Smartphones* with presence detection. Once the menu runs, the power button and the button on top only open it (also when held); before provisioning, without a menu, the power button held for 10 s switches off and the button on top held for 10 s resets Wi-Fi. Your firmware can add lines to the *Status* page with `DeviceMenu::AddStatusLine()`, and a deliberate action that is only possible before provisioning (such as calibrating a sensor outdoors) with `GenericESP32Firmware::SetPreProvisioningAction()`.

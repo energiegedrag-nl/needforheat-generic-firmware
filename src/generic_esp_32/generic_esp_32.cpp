@@ -367,6 +367,38 @@ namespace GenericESP32Firmware
             Screen::Instance().PrepareForPowerOff();
             M5StackCoreInk::SwitchOff();
         }
+
+        // The power button and the button on top. Once the menu runs (after provisioning) they only open it, briefly
+        // or held: switching off and a Wi-Fi reset are menu items with a confirmation (Uitzetten, Wifi opnieuw), so a
+        // participant who holds a button does not lose the module by accident. Before that there is no menu and the
+        // long presses keep their actions: switching off a freshly flashed module, a Wi-Fi reset when activating fails.
+        void OpenMenuButton()
+        {
+            if (DeviceMenu::IsStarted())
+                DeviceMenu::Open();
+        }
+
+        void OnOffHeld()
+        {
+            if (DeviceMenu::IsStarted())
+            {
+                ESP_LOGI(TAG, "Power button held: opening the menu (switch off with Uitzetten).");
+                DeviceMenu::Open();
+                return;
+            }
+            PowerOff();
+        }
+
+        void TopButtonHeld()
+        {
+            if (DeviceMenu::IsStarted())
+            {
+                ESP_LOGI(TAG, "Button on top held: opening the menu (Wi-Fi reset with Wifi opnieuw).");
+                DeviceMenu::Open();
+                return;
+            }
+            ResetWireless();
+        }
 #endif // M5STACK_COREINK
 
         /**
@@ -730,14 +762,18 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
             auto err = M5StackCoreInk::InitializeGPIO();
 
-            err = Buttons::ButtonPressHandler::AddButton(BUTTON_ON_OFF, "On-off button", 0, nullptr, PowerOff);
-            if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_WIFI_RESET to handler"))
+            err = Buttons::ButtonPressHandler::AddButton(BUTTON_ON_OFF, "On-off button", 0, OpenMenuButton, OnOffHeld);
+            if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_ON_OFF to handler"))
                 return err;
 #endif // M5STACK_COREINK
             if (Error::CheckAppendName(err, TAG, "An error occured when initializing GPIO"))
                 return err;
 
+#ifdef M5STACK_COREINK
+            err = Buttons::ButtonPressHandler::AddButton(BUTTON_WIFI_RESET, "Button on top", 0, OpenMenuButton, TopButtonHeld);
+#else
             err = Buttons::ButtonPressHandler::AddButton(BUTTON_WIFI_RESET, "Wi-Fi reset", 0, nullptr, ResetWireless);
+#endif // M5STACK_COREINK
             if (Error::CheckAppendName(err, TAG, "An error occured when adding BUTTON_WIFI_RESET to handler"))
                 return err;
 #endif // CONFIG_NFH_CUSTOM_GPIO
@@ -1749,6 +1785,8 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
         if (!rtc_woken_by_alarm())
             return true; // a start by hand (power button, reset, flashing) uploads
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            return true; // it switches off after this round: send what waits, whatever the schedule or the backoff
 #endif
         std::string reported;
         if (NVS::Get(NVS_NAMESPACE, "reported_fw", reported) != ESP_OK || reported != esp_app_get_description()->version)
@@ -2087,6 +2125,11 @@ namespace GenericESP32Firmware
         return lines;
     }
 
+    void SwitchOff()
+    {
+        PowerOff();
+    }
+
     std::vector<std::string> MenuBatteryLines()
     {
         BatteryMonitor::Reading battery;
@@ -2207,6 +2250,9 @@ namespace GenericESP32Firmware
         }
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 
+        if (M5CoreInkSpecific::LastRoundOnBattery())
+            return; // the last screen comes at the switch-off ("Batterij leeg"): no second refresh now
+
         // Battery: icon in the header; a warning in the footer when charging is needed soon; a full screen when the
         // battery is nearly or completely empty (e-ink keeps that image when the device stops).
         BatteryMonitor::Reading battery;
@@ -2215,12 +2261,12 @@ namespace GenericESP32Firmware
         {
             if (status.battery < 0)
                 status.battery = battery.usb ? 5 : battery.charging ? 6 : battery.bars;
+            // If switched on in the menu: a beep series every round while (nearly) empty, not at night (22-12-2026:
+            // until then one series, which never came when the battery became nearly empty at night).
+            if (synchronised && M5CoreInkSpecific::TakeBatteryBeep(today.tm_hour))
+                Buzzer::Buzz(150, 3);
             if (battery.level == BatteryMonitor::Level::Critical)
             {
-                // One beep series when it becomes nearly empty, if switched on in the menu, and not at night: a beep
-                // in a living room at night does more harm than an empty battery.
-                if (M5CoreInkSpecific::TakeBatteryBeep() && synchronised && today.tm_hour >= 8 && today.tm_hour < 21)
-                    Buzzer::Buzz(150, 3);
                 Screen::Instance().DisplayMessage("Batterij bijna leeg",
                                         battery.extraHours >= 0
                                             ? std::vector<std::string>{"Vervang de AAA-batterijen", "of sluit de USB-voeding aan."}
