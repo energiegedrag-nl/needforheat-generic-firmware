@@ -62,6 +62,8 @@ namespace M5CoreInkSpecific
             Status s_status;
             BatteryBase::CellsState s_cells;
             uint8_t s_output = 0; // PCA9536 output register as written
+            double s_ranAt_A = 0;       // charge current seen earlier in this boot (Probe, a start, the last round); 0: none
+            double s_bootLipo_V = -1;   // the LiPo's voltage at boot (Act)
             double s_bootCharge_A = -1; // charge current read by Probe() at this boot; -1: none, or already reported
 
             auto secureUploadQueue = SecureUpload::Queue::GetInstance();
@@ -158,6 +160,7 @@ namespace M5CoreInkSpecific
 
             void InhibitLocked()
             {
+                s_ranAt_A = 0; // a charge that ends now ends because of the external power, not because the cells are empty
                 if (s_output & PIN_INHIBIT)
                     return;
                 bool wasCharging = s_status.charging;
@@ -200,6 +203,7 @@ namespace M5CoreInkSpecific
 
             MeasureLocked();
             s_bootCharge_A = s_status.charge_A;
+            s_ranAt_A = s_status.charging ? s_status.charge_A : 0;
             // At rest (no charge running): other cells put in, or this set a little lower.
             if (!s_status.charging && s_status.cells_V > 0)
             {
@@ -227,6 +231,7 @@ namespace M5CoreInkSpecific
             std::lock_guard<std::mutex> lock(s_mutex);
             if (!s_status.present)
                 return;
+            s_bootLipo_V = lipo_V;
             // A charge that ran at the last round and has ended since: cut by U4 (the cells are empty) or a normal end.
             if (!externalPower && !s_status.charging && BatteryBase::OnChargeEnded(s_cells, lipo_V))
             {
@@ -264,6 +269,7 @@ namespace M5CoreInkSpecific
                 MeasureLocked();
                 ESP_LOGI(TAG, "Charge started at LiPo %.2f V, cells %.3f V: now %.1f mA.", lipo_V, s_status.cells_V,
                          s_status.charge_A * 1000);
+                s_ranAt_A = s_status.charging ? s_status.charge_A : 0;
                 if (!s_status.charging)
                 {
                     s_status.forceFailed = true;
@@ -303,7 +309,7 @@ namespace M5CoreInkSpecific
             return s_status;
         }
 
-        void AddMeasurements()
+        void AddMeasurements(bool externalPower)
         {
             Status status;
             double bootCharge_A = -1;
@@ -317,6 +323,14 @@ namespace M5CoreInkSpecific
                 s_bootCharge_A = -1;
                 // Fresh values each round (the CoreInk stays on while on USB or with rounds close together).
                 MeasureLocked();
+                if (!externalPower && BatteryBase::OnCutInRound(s_cells, s_ranAt_A, s_status.charge_A, s_bootLipo_V))
+                {
+                    SaveCellsLocked();
+                    ESP_LOGW(TAG, "The charge at %.1f mA stopped within this round: cells empty, no more charges.",
+                             s_ranAt_A * 1000);
+                }
+                if (s_status.charge_A >= 0)
+                    s_ranAt_A = s_status.charging ? s_status.charge_A : 0;
                 time_t now = time(nullptr);
                 if (now >= CLOCK_SET_AFTER && s_status.charge_A >= 0 &&
                     BatteryBase::CountCharge(s_cells, s_status.charge_A, static_cast<int64_t>(now)))

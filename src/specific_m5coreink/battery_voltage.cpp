@@ -317,6 +317,6 @@ namespace M5CoreInkSpecific
             secureUploadQueue.AddMeasurement(remainingMeasurement);
         }
 
-        BatteryBaseDriver::AddMeasurements();
+        BatteryBaseDriver::AddMeasurements(reading.usb || ExternalPower());
     }
 } // namespace M5CoreInkSpecific
