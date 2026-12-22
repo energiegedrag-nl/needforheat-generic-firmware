@@ -478,4 +478,19 @@ namespace Scheduler
 	{
 		return xSemaphoreTake(s_runNowSignal, ticks) == pdTRUE;
 	}
+
+	namespace
+	{
+		BeforePowerOffHook s_beforePowerOff = nullptr;
+	}
+
+	void SetBeforePowerOff(BeforePowerOffHook hook)
+	{
+		s_beforePowerOff = hook;
+	}
+
+	bool RunBeforePowerOff(time_t nextRound)
+	{
+		return s_beforePowerOff != nullptr && s_beforePowerOff(nextRound);
+	}
 } // namespace Scheduler

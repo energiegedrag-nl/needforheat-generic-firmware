@@ -33,6 +33,14 @@ namespace M5CoreInkSpecific
      */
     void SetExternalPower();
 
+    /**
+     * The device firmware has its own charger for the cell (the P1 port on a P1-BASE) and tells whether that one can
+     * charge now. Kept in NVS, so the decisions at the next start know it. While true it counts as external power: no
+     * hours left, no warning, no switch-off at a low battery, an upload every round, and a BatteryBASE does not charge.
+     * The module still switches off between rounds. Call it every round; NVS is only written when it changes.
+     */
+    void SetOtherCharger(bool canCharge);
+
     /** True after SetExternalPower (until the next start). */
     bool ExternalPower();
 
