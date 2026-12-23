@@ -1,9 +1,13 @@
 #include <specific_m5coreink/rtc.h>
+#include <util/utc_time.h>
 #include <time.h>
 #include <sys/time.h>
 #include <i2c_hal.h>
 #include <esp_log.h>
 #include <stdlib.h>
+
+// The RTC and its alarm are in UTC. Never use localtime() or mktime() here: they follow TZ, which device firmware may
+// change. The P1 reader left it on Dutch time after reading the meter, so its alarm was an hour late (23-12-2026).
 
 // private global variables
 bm8563_t bm8563;
@@ -72,7 +76,9 @@ void rtc_syncronize_rtc_time() {
  time_t current_time;
   // set rtc time with system time
   current_time = time(NULL);
-  bm8563_write(&bm8563, localtime(&current_time));
+  struct tm utc = {0};
+  gmtime_r(&current_time, &utc);
+  bm8563_write(&bm8563, &utc);
 }
 
 // copy rtc time to system
@@ -91,7 +97,7 @@ void rtc_syncronize_sys_time() {
     ESP_LOGW("RTC", "Ignoring implausible RTC time (year %d); waiting for NTP.", rtc_year);
     return;
   }
-  tv.tv_sec = mktime(&rtc_time);
+  tv.tv_sec = utc_time_from_tm(&rtc_time);
 
   // set system time
   settimeofday(&tv, &tz);
@@ -120,7 +126,8 @@ void rtc_set_alarm(time_t alarm_time) {
   reg &= ~(BM8563_TIE);
   bm8563_ioctl(&bm8563, BM8563_CONTROL_STATUS2_WRITE, &reg);
 
-  struct tm rtc_time = *(localtime(&alarm_time));
+  struct tm rtc_time = {0};
+  gmtime_r(&alarm_time, &rtc_time);
 
   // set rtc alarm.
   bm8563_ioctl(&bm8563, BM8563_ALARM_SET, &rtc_time);
@@ -140,5 +147,5 @@ time_t rtc_get_alarm() {
   // read the rtc alarm
   bm8563_ioctl(&bm8563, BM8563_ALARM_READ, &rtc_time);
 
-  return mktime(&rtc_time);
+  return utc_time_from_tm(&rtc_time);
 }

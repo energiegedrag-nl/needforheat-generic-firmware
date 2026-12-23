@@ -49,6 +49,7 @@ namespace M5CoreInkSpecific
         int64_t s_beepUs = -1;        // esp_timer time of the last beep in this boot; -1: none
         bool s_knownOnBattery = false; // this boot: the RTC alarm switched the device on (so it was off, on battery)
         bool s_otherCharger = false;   // the device firmware's own charger can charge (SetOtherCharger; kept in NVS)
+        bool s_otherChargerUnknown = false; // ExpectOtherCharger, and SetOtherCharger was never called yet
         bool s_externalPower = false;  // a power-off did not happen: USB holds the power on (until the next start)
         bool s_bbaseCharging = false;  // this boot: a BatteryBASE charges the LiPo (its voltage is not a resting one)
 
@@ -226,14 +227,23 @@ namespace M5CoreInkSpecific
         return s_lastRound && !s_externalPower && !s_otherCharger;
     }
 
+    void ExpectOtherCharger()
+    {
+        NVS::Initialize();
+        std::string stored;
+        std::lock_guard<std::mutex> lock(s_mutex);
+        s_otherChargerUnknown = NVS::Get(NVS_NAMESPACE, NVS_KEY_CHARGER, stored) != ESP_OK;
+    }
+
     void SetOtherCharger(bool canCharge)
     {
         {
             std::lock_guard<std::mutex> lock(s_mutex);
-            if (canCharge != s_otherCharger)
+            if (canCharge != s_otherCharger || s_otherChargerUnknown)
             {
                 ESP_LOGI(TAG, "The device's own charger can %s.", canCharge ? "charge: counts as external power" : "not charge");
                 s_otherCharger = canCharge;
+                s_otherChargerUnknown = false;
                 auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_CHARGER, std::string(canCharge ? "1" : "0"));
                 if (err != ESP_OK)
                     ESP_LOGW(TAG, "Could not store the charger state: %s", esp_err_to_name(err));
@@ -313,6 +323,7 @@ namespace M5CoreInkSpecific
         float batteryVoltage = ReadVoltage();
 
         BatteryMonitor::Reading reading;
+        bool hoursKnown = true;
         float bootVoltage = 0; // 0: no resting voltage from this round
         {
             std::lock_guard<std::mutex> lock(s_mutex);
@@ -323,6 +334,7 @@ namespace M5CoreInkSpecific
             else if (s_knownOnBattery && !s_externalPower && !s_bbaseCharging)
                 bootVoltage = s_bootVoltage;
             reading = s_reading;
+            hoursKnown = !s_otherChargerUnknown;
         }
 
         // Send data to queue.
@@ -338,7 +350,7 @@ namespace M5CoreInkSpecific
         Measurements::Measurement socMeasurement(BATTERY_SOC_PROPERTY_NAME, static_cast<float>(reading.soc));
         secureUploadQueue.AddMeasurement(socMeasurement);
 
-        if (!reading.usb && reading.hours >= 0)
+        if (hoursKnown && !reading.usb && reading.hours >= 0)
         {
             Measurements::Measurement remainingMeasurement(BATTERY_REMAINING_PROPERTY_NAME, static_cast<float>(reading.hours));
             secureUploadQueue.AddMeasurement(remainingMeasurement);

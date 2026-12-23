@@ -48,10 +48,13 @@ public:
 	void DisplayQR(const std::string &payload, int padding, const std::string &text = "");
 
 	/** Provisioning QR: the display name (e.g. "Woonkamermodule") in the header, the QR code, the service name below it
-	 *  and the firmware version in the header. The footer says whether the device is on (scan now) or off (switch it on
-	 *  first): an e-ink screen keeps the QR code after the power is cut. */
+	 *  and the firmware version in the header. Only while the device is on. */
 	void DisplayProvisioningQR(const std::string &payload, const std::string &deviceName,
-							   const std::string &displayName, const std::string &version, bool poweredOn = true);
+							   const std::string &displayName, const std::string &version);
+
+	/** Not paired and switched off: a QR code with a link to the manual and the app. An e-ink screen keeps its image
+	 *  after the power is cut, so the pairing code must not stay on it (transport, storage). */
+	void DisplaySwitchedOffQR(const std::string &url, const std::string &displayName, const std::string &version);
 
 	/** Progress screen: a list of steps, a message below them and a footer. */
 	void DisplaySteps(const std::string &title, const std::string &titleRight, const std::vector<Step> &steps,

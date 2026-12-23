@@ -41,6 +41,14 @@ namespace M5CoreInkSpecific
      */
     void SetOtherCharger(bool canCharge);
 
+    /**
+     * Call before GenericESP32Firmware::Initialize when the device firmware will call SetOtherCharger. Until its first
+     * call after a full erase nobody knows whether that charger can charge: the hours left are then not uploaded.
+     * Without this the first round after pairing said "a few hours left" and the app asked for USB, while the meter had
+     * just started to charge (P1-BASE, 23-12-2026).
+     */
+    void ExpectOtherCharger();
+
     /** True after SetExternalPower (until the next start). */
     bool ExternalPower();
 
