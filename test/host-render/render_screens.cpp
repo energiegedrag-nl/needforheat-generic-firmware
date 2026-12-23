@@ -211,11 +211,13 @@ namespace
 			{"17-p1base-dsmr3-usb", [](ScreenLayout &l)
 			 { l.DrawStatus(P1Base("icon:power", "-1,85", "kW", {{"DSMR", "3.0"}, {"lezer", "uit"}, {"icon:charging", "uit"}}, "USB")); }},
 			{"18-p1base-no-data", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("geen data", "5,0", "V", {{"lezer", "uit"}, {"laden", "uit"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("slimme meter", "stuurt niets", "", {{"controleer de kabel", ""}}, "accu")); }},
 			{"19-p1base-dsmr2-on-battery", [](ScreenLayout &l)
 			 { l.DrawStatus(P1Base("stroom", "0,42", "kW", {{"DSMR", "2.2"}, {"lezer", "aan"}, {"laden", "USB!"}}, "accu")); }},
 			{"20-p1base-no-meter", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("geen meter", "0,0", "V", {{"lezer", "uit"}, {"laden", "uit"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("slimme meter", "niet gevonden", "", {{"controleer de kabel", ""}}, "accu")); }},
+			{"20b-p1base-bad-contact", [](ScreenLayout &l)
+			 { l.DrawStatus(P1Base("slimme meter", "slecht contact", "", {{"steek de kabel opnieuw in", ""}}, "accu")); }},
 			{"21-p1base-overloaded", [](ScreenLayout &l)
 			 { l.DrawStatus(P1Base("P1 overbelast", "4,5", "V", {{"lezer", "aan"}, {"laden", "60mA"}}, "P1")); }},
 			{"22-battery-day", [](ScreenLayout &l)

@@ -53,7 +53,7 @@ public:
 		std::string bigLabel;									// e.g. "CO₂" (subscript digits allowed)
 		std::string bigValue;									// e.g. "612"
 		std::string bigUnit;									// e.g. "ppm": smaller, right after the value
-		std::vector<std::pair<std::string, std::string>> tiles; // label or "icon:<name>" (e.g. icon:temperature), value (at most 3)
+		std::vector<std::pair<std::string, std::string>> tiles; // label or "icon:<name>" (e.g. icon:temperature), value (at most 3); one tile without a value: its label is a line of advice, wrapped over the width
 		std::string footerLeft;									// e.g. "verstuurd 14:10"
 		std::string footerRight;								// e.g. "info"
 	};
