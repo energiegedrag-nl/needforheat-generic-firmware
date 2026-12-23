@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <initializer_list>
 #include <util/utc_time.h>
 
 int main()
@@ -21,6 +22,9 @@ int main()
                 printf("FAILED: %lld in %s\n", at, zone);
         }
     }
-    printf(failed ? "%d failed\n" : "utc_time_test: all passed\n", failed);
+    if (failed)
+        printf("%d failed\n", failed);
+    else
+        printf("all UTC time tests passed\n");
     return failed ? 1 : 0;
 }
