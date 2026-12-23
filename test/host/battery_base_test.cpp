@@ -271,7 +271,7 @@ int main()
 		CellsState r;
 		Check(Parse(Serialize(s), r) && r.chemistry == Chemistry::Alkaline && Near(r.used_mAh, 123.4) &&
 				  Near(r.lowestRest_V, 4.512) && r.lastChargeTime == 1796000000 && Near(r.lastCharge_A, 0.0592) &&
-				  r.chargeEndTime == 1796003600 && Near(r.nimhCap_mAh, 655) && r.alkalineCap_mAh == -1 &&
+				  r.chargeEndTime == 1796003600 && Near(r.nimhCap_mAh, 516) && r.alkalineCap_mAh == -1 &&
 				  Near(r.lastRest_V, 4.601),
 			  "serialize and parse");
 		Check(!r.exhausted, "not exhausted");

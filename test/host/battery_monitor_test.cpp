@@ -257,8 +257,6 @@ int main()
 		{
 			double left_h = (END - p[0]) / 60.0;
 			const double volts = p[1] / 100.0 - 0.085;
-			if (left_h < 0)
-				break;
 			// Every round on battery starts with a wake-up by the RTC alarm.
 			Reading x = Update(d, volts, 1795000000 + p[0] * 60, m, dirty, true);
 			if (x.usb)
@@ -268,12 +266,13 @@ int main()
 				std::printf("  replay %d min: %.2f V, %.1f h estimated, %.1f h left\n", p[0], volts, x.hours, left_h);
 				ok = false;
 			}
-			if (left_h > 4 && (x.level == Level::Critical || x.level == Level::Empty))
+			// From 3.65 V the level is Critical by design (22-12-2026), about 15 h before the switch-off.
+			if (left_h > 16 && (x.level == Level::Critical || x.level == Level::Empty))
 			{
 				std::printf("  replay %d min: critical with %.1f h left\n", p[0], left_h);
 				ok = false;
 			}
-			if (left_h <= 4 && left_h > 0.2 && x.level == Level::Critical)
+			if (left_h <= 16 && left_h > 0.2 && x.level == Level::Critical)
 				warnedBeforeEnd = true;
 		}
 		Check(ok, "replay: on battery, hours within 0.5 to 2 times the real time left, no early critical");
@@ -319,6 +318,7 @@ int main()
 		Reading none = Update(bs, 3.95, 1796000000, m, dirtyB, true, false);
 		Check(none.extraHours == -1, "no BatteryBASE: no cell hours");
 		State cs;
+		cs.learnFrom = 0; // settled: not just off USB
 		Reading with = Update(cs, 3.95, 1796000000, m, dirtyB, true, false, 472 * 3.7 * 3.6);
 		Check(Near(with.hours, HoursLeft(with.soc, m, 1.0) + 472 * 3.7 * 3.6 / m.perHour_J) && with.level == Level::Ok,
 			  "LiPo plus a full NiMH set");
