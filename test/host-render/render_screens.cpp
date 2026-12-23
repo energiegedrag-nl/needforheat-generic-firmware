@@ -46,11 +46,12 @@ namespace
 	}
 
 	ScreenLayout::Status P1Base(const char *label, const char *value, const char *unit,
-								std::vector<std::pair<std::string, std::string>> tiles, const char *supply)
+								std::vector<std::pair<std::string, std::string>> tiles, int battery)
 	{
 		ScreenLayout::Status s = Big(label, value, unit);
 		s.tiles = std::move(tiles);
-		s.footerRight = supply;
+		s.battery = battery; // 5: the meter (or USB) gives power
+		s.footerRight.clear();
 		return s;
 	}
 
@@ -205,19 +206,19 @@ namespace
 			{"15-status-gas-rate", [](ScreenLayout &l)
 			 { l.DrawStatus(Big("gas", "1,25", "m³/h")); }},
 			// P1-BASE v3 with the P1 reader firmware (needforheat-p1-reader-firmware, src/p1.cpp): screen 8 (P1 overview)
-			// and screen 9 (P1 cable diagnosis), with the texts that firmware uses; supply indicator in the footer.
+			// and screen 9 (P1 cable diagnosis), with the texts that firmware uses; the bolt in the battery icon: the meter or USB gives power.
 			{"16-p1base-overview", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("icon:power", "0,42", "kW", {{"DSMR", "5.0"}, {"lezer", "aan"}, {"icon:charging", "120mA"}}, "P1")); }},
+			 { l.DrawStatus(P1Base("icon:power", "0,42", "kW", {{"DSMR", "5.0"}, {"lezer", "aan"}}, 5)); }},
 			{"17-p1base-dsmr3-usb", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("icon:power", "-1,85", "kW", {{"DSMR", "3.0"}, {"lezer", "uit"}, {"icon:charging", "uit"}}, "USB")); }},
+			 { l.DrawStatus(P1Base("icon:power", "-1,85", "kW", {{"DSMR", "3.0"}, {"lezer", "uit"}}, 5)); }},
 			{"18-p1base-no-data", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("geen data", "5,0", "V", {{"lezer", "uit"}, {"laden", "uit"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("geen data", "5,0", "V", {{"lezer", "uit"}}, 3)); }},
 			{"19-p1base-dsmr2-on-battery", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("stroom", "0,42", "kW", {{"DSMR", "2.2"}, {"lezer", "aan"}, {"laden", "USB!"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("stroom", "0,42", "kW", {{"DSMR", "2.2"}, {"lezer", "aan"}}, 3)); }},
 			{"20-p1base-no-meter", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("geen meter", "0,0", "V", {{"lezer", "uit"}, {"laden", "uit"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("geen meter", "0,0", "V", {{"lezer", "uit"}}, 3)); }},
 			{"21-p1base-overloaded", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("P1 overbelast", "4,5", "V", {{"lezer", "aan"}, {"laden", "60mA"}}, "P1")); }},
+			 { l.DrawStatus(P1Base("P1 overbelast", "4,5", "V", {{"lezer", "aan"}}, 5)); }},
 			{"22-battery-day", [](ScreenLayout &l)
 			 {
 				 ScreenLayout::Status s;
@@ -305,7 +306,7 @@ namespace
 			{"30-batch-p1-supply", [](ScreenLayout &l)
 			 {
 				 // The upload status has priority over the power source on the right.
-				 ScreenLayout::Status s = P1Base("icon:power", "0,42", "kW", {{"DSMR", "5.0"}, {"lezer", "aan"}, {"icon:charging", "uit"}}, "accu");
+				 ScreenLayout::Status s = P1Base("icon:power", "0,42", "kW", {{"DSMR", "5.0"}, {"lezer", "aan"}}, 5);
 				 s.date = "icon:measured do 23:40";
 				 s.badge = "T";
 				 s.footerLeft = "icon:uploaded 22:00";
