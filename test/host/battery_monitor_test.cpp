@@ -22,17 +22,13 @@ static bool Near(double a, double b, double eps = 1e-6) { return std::fabs(a - b
 
 int main()
 {
-	// State of charge from the voltage (table from the Brains4Buildings test, see the header).
-	Check(Near(SocFromVoltage(4.30), 1.0), "above full");
-	Check(Near(SocFromVoltage(4.24), 1.0), "full");
-	Check(Near(SocFromVoltage(3.88), 0.524), "about half");
-	Check(Near(SocFromVoltage(3.87), 0.5065), "interpolated (halfway between 3.86 and 3.88 V)");
-	Check(Near(SocFromVoltage(3.70), 0.076), "knee (about 10 h left)");
-	Check(Near(SocFromVoltage(3.60), 0.025), "about 3 h left");
-	Check(Near(SocFromVoltage(3.40), 0.005), "about 40 minutes left");
-	Check(Near(SocFromVoltage(3.30), 0.0), "empty");
-	Check(Near(SocFromVoltage(3.0), 0.0), "below empty");
-	Check(SocFromVoltage(3.13) == 0.0, "3.13 V (first home test) is empty");
+	// State of charge from the voltage (table from the discharge of December 2026, see the header).
+	Check(Near(SocFromVoltage(4.30), 1.0) && Near(SocFromVoltage(4.13), 1.0), "full");
+	Check(Near(SocFromVoltage(3.70), 0.259), "3.70 V: a table point");
+	Check(Near(SocFromVoltage(3.78), (0.499 + 0.554) / 2), "interpolated (halfway between 3.76 and 3.80 V)");
+	Check(Near(SocFromVoltage(3.40), 0.0) && SocFromVoltage(3.13) == 0.0, "empty");
+	for (double v = 3.35; v < 4.2; v += 0.005)
+		Check(SocFromVoltage(v + 0.005) >= SocFromVoltage(v), "the table never goes down");
 
 	// Switching off at a low resting voltage: only on battery, and on the second low round in a row.
 	{
@@ -68,20 +64,22 @@ int main()
 	Check(OnUsb(3.86, s), "usb by rise");
 	Check(!OnUsb(3.82, s), "small rise is noise");
 
-	Model m; // 5195 J, 85% usable, 34 J/h
-	// Full battery: (1 - 0.005) * 5195 * 0.85 / 34 = 129 h, as in the Brains4Buildings test (about 128 h).
-	Check(HoursLeft(1.0, m, 1.0) > 120 && HoursLeft(1.0, m, 1.0) < 140, "hours of a full battery");
+	Model m; // 5195 J, 85% usable, 26.2 J/h
+	Check(Near(m.emptySoc, SocFromVoltage(SWITCH_OFF_V)), "empty is where the module switches itself off");
+	// Full: 163 h until the switch-off at 3.60 V, as measured from 15 to 22-12-2026.
+	Check(std::fabs(HoursLeft(1.0, m, 1.0) - 163) < 2, "hours of a full battery");
+	Check(std::fabs(HoursLeft(SocFromVoltage(3.70), m, 1.0) - 38) < 2, "hours at 3.70 V");
 	Check(Near(HoursLeft(0.004, m, 1.0), 0.0), "hours below empty");
 	Check(Near(HoursLeft(0.5, m, 2.0), HoursLeft(0.5, m, 1.0) / 2), "factor halves the hours");
-	Check(HoursLeft(1.0, m, MAX_FACTOR) < 8, "a device that stays on (about 490 J/h) can learn hours");
+	Check(HoursLeft(1.0, m, MAX_FACTOR) < 9, "a device that stays on (about 490 J/h) can learn hours");
 
 	// Levels and hysteresis.
 	Check(LevelFor(100, 0.5, m, Level::Unknown) == Level::Ok, "ok");
 	Check(LevelFor(20, 0.5, m, Level::Ok) == Level::Day, "day");
 	Check(LevelFor(5, 0.5, m, Level::Day) == Level::Today, "today");
 	Check(LevelFor(0.5, 0.5, m, Level::Today) == Level::Critical, "critical");
-	Check(LevelFor(10, 0.004, m, Level::Ok) == Level::Empty, "empty by charge");
-	Check(LevelFor(30, 0.02, m, Level::Ok) == Level::Critical, "past the knee: critical whatever the hours say");
+	Check(LevelFor(10, 0.03, m, Level::Ok) == Level::Empty, "empty by charge");
+	Check(LevelFor(30, 0.10, m, Level::Ok) == Level::Critical, "past the knee: critical whatever the hours say");
 	Check(LevelFor(6.5, 0.5, m, Level::Today) == Level::Today, "no flapping back to day at 6.5 h");
 	Check(LevelFor(8, 0.5, m, Level::Today) == Level::Day, "back to day at 8 h");
 	Check(LevelFor(1.1, 0.5, m, Level::Critical) == Level::Critical, "no flapping out of critical");
@@ -194,8 +192,52 @@ int main()
 		Check(Update(unknown, 4.10, t0, m, dirty, true, false, 40000, true).hours < 0, "charging without a noted start: unknown");
 	}
 
+	// The measured discharge itself (minutes after the end of a BatteryBASE charge, resting voltage; 15 to 22-12-2026):
+	// it switched off at 3.60 V would have been after 163 h. The table comes from it, so this checks the arithmetic,
+	// the learning on top of it and the levels, not the table.
+	{
+		static const double run[][2] = {
+			{0, 4.127}, {190, 4.097}, {380, 4.077}, {570, 4.067}, {760, 4.047}, {950, 4.027}, {1140, 4.017}, {1330, 4.007}, {1520, 3.997}, {1710, 3.977}, {1900, 3.957}, {2090, 3.937}, {2280, 3.927}, {2470, 3.917}, {2660, 3.907}, {2850, 3.897}, {3050, 3.887}, {3240, 3.877}, {3430, 3.867}, {3620, 3.857}, {3810, 3.837}, {4000, 3.827}, {4190, 3.817}, {4380, 3.807}, {4570, 3.797}, {4760, 3.787}, {4950, 3.767}, {5140, 3.757}, {5330, 3.747}, {5520, 3.737}, {5710, 3.737}, {5900, 3.737}, {6090, 3.737}, {6290, 3.727}, {6480, 3.717}, {6670, 3.717}, {6860, 3.707}, {7050, 3.707}, {7240, 3.707}, {7430, 3.707}, {7620, 3.697}, {7810, 3.687}, {8000, 3.677}, {8190, 3.677}, {8380, 3.667}, {8570, 3.667}, {8760, 3.657}, {8950, 3.647}, {9140, 3.627}, {9330, 3.617}, {9530, 3.617}, {9720, 3.607}};
+		State d;
+		bool ok = true;
+		for (const auto &p : run)
+		{
+			const double left_h = 163.0 - p[0] / 60.0;
+			Reading x = Update(d, p[1], 1797000000 + static_cast<int64_t>(p[0]) * 60, m, dirty, true, false, -1);
+			if (left_h > 12 && (x.usb || std::fabs(x.hours - left_h) > 0.25 * left_h))
+			{
+				std::printf("  december %.0f min: %.3f V, %.1f h estimated, %.1f h left, factor %.2f\n", p[0], p[1], x.hours, left_h, d.factor);
+				ok = false;
+			}
+		}
+		Check(ok, "replay of December: hours within 25 % until 12 h before the end");
+	}
+
+	// A nearly empty cell after 50 minutes on USB (22 to 23-12-2026, minutes after the plug was pulled).
+	{
+		static const double run[][2] = {
+			{8, 3.712}, {38, 3.709}, {68, 3.705}, {98, 3.703}, {128, 3.692}, {158, 3.692}, {188, 3.690}, {218, 3.683},
+			{248, 3.682}, {278, 3.678}, {308, 3.678}, {338, 3.679}, {368, 3.669}, {398, 3.672}, {428, 3.669}, {458, 3.667}, {488, 3.664}, {518, 3.662}, {548, 3.662}, {578, 3.661}, {608, 3.657}, {638, 3.657}, {668, 3.657},
+			{698, 3.654}, {728, 3.649}, {758, 3.647}, {788, 3.643}, {818, 3.641}, {848, 3.635}, {878, 3.632}, {908, 3.630}, {938, 3.628}, {968, 3.627}, {998, 3.622}, {1028, 3.627}, {1058, 3.622}, {1088, 3.622}, {1118, 3.624},
+			{1148, 3.620}, {1178, 3.619}, {1208, 3.620}, {1238, 3.616}, {1268, 3.617}, {1298, 3.611}};
+		State d;
+		Update(d, 3.80, 1797500000 - 60, m, dirty, false, true); // on USB
+		double lowEnd = 1e9, highEnd = 0;
+		for (const auto &p : run)
+		{
+			Reading x = Update(d, p[1], 1797500000 + static_cast<int64_t>(p[0]) * 60, m, dirty, true);
+			const double end = p[0] / 60.0 + x.hours;
+			lowEnd = std::min(lowEnd, end);
+			highEnd = std::max(highEnd, end);
+		}
+		std::printf("  partial charge: end expected %.1f to %.1f h after the plug was pulled, factor %.2f\n", lowEnd, highEnd, d.factor);
+		Check(highEnd < 40, "partial charge: not the 55 h the table alone says");
+	}
+
 	// Replay of the Brains4Buildings discharge (minutes after the start, voltage x 100; 29-8 to 3-9-2022, a living room
 	// module that switches off between rounds, 10-minute rounds; digitized from the report, every 2 hours).
+	// That CoreInk read about 0.085 V higher than the one of the table: taken off here, so this tests the shape of the
+	// table on another device, which also uploaded every round (its higher use has to be learned).
 	{
 		static const int curve[][2] = {
 			{0, 425}, {120, 423}, {240, 421}, {360, 419}, {480, 416}, {600, 415}, {720, 414}, {840, 411}, {960, 410},
@@ -207,20 +249,23 @@ int main()
 			{5880, 377}, {6000, 377}, {6120, 377}, {6240, 376}, {6360, 375}, {6480, 375}, {6600, 374}, {6720, 373},
 			{6840, 371}, {6960, 371}, {7080, 370}, {7200, 370}, {7320, 370}, {7440, 366}, {7459, 363}, {7519, 359},
 			{7579, 353}, {7609, 350}, {7639, 344}, {7669, 338}, {7699, 330}};
-		constexpr int END = 7699; // 3.30 V
+		constexpr int END = 7365; // 3.685 V there: 3.60 V on the table
 		State d;
 		bool ok = true;
 		bool warnedBeforeEnd = false;
 		for (const auto &p : curve)
 		{
 			double left_h = (END - p[0]) / 60.0;
+			const double volts = p[1] / 100.0 - 0.085;
+			if (left_h < 0)
+				break;
 			// Every round on battery starts with a wake-up by the RTC alarm.
-			Reading x = Update(d, p[1] / 100.0, 1795000000 + p[0] * 60, m, dirty, true);
+			Reading x = Update(d, volts, 1795000000 + p[0] * 60, m, dirty, true);
 			if (x.usb)
 				ok = false;
 			if (left_h >= 6 && x.hours >= 0 && (x.hours < 0.5 * left_h || x.hours > 2.0 * left_h))
 			{
-				std::printf("  replay %d min: %.2f V, %.1f h estimated, %.1f h left\n", p[0], p[1] / 100.0, x.hours, left_h);
+				std::printf("  replay %d min: %.2f V, %.1f h estimated, %.1f h left\n", p[0], volts, x.hours, left_h);
 				ok = false;
 			}
 			if (left_h > 4 && (x.level == Level::Critical || x.level == Level::Empty))
@@ -268,16 +313,16 @@ int main()
 
 	// BatteryBASE: the cells' energy adds to the hours left; warnings then name the AAA cells.
 	{
-		Check(Near(HoursLeft(0.5, m, 1.0, 34.0 * 10), HoursLeft(0.5, m, 1.0) + 10), "extra energy adds hours");
+		Check(Near(HoursLeft(0.5, m, 1.0, m.perHour_J * 10), HoursLeft(0.5, m, 1.0) + 10), "extra energy adds hours");
 		State bs;
 		bool dirtyB = false;
 		Reading none = Update(bs, 3.95, 1796000000, m, dirtyB, true, false);
 		Check(none.extraHours == -1, "no BatteryBASE: no cell hours");
 		State cs;
 		Reading with = Update(cs, 3.95, 1796000000, m, dirtyB, true, false, 472 * 3.7 * 3.6);
-		Check(Near(with.hours, HoursLeft(with.soc, m, 1.0) + 472 * 3.7 * 3.6 / 34.0) && with.level == Level::Ok,
+		Check(Near(with.hours, HoursLeft(with.soc, m, 1.0) + 472 * 3.7 * 3.6 / m.perHour_J) && with.level == Level::Ok,
 			  "LiPo plus a full NiMH set");
-		Check(Near(with.extraHours, 472 * 3.7 * 3.6 / 34.0), "the cells' part");
+		Check(Near(with.extraHours, 472 * 3.7 * 3.6 / m.perHour_J), "the cells' part");
 		State es;
 		Reading empty = Update(es, 3.70, 1796000000, m, dirtyB, true, false, 0);
 		Check(Near(empty.extraHours, 0) && empty.level != Level::Ok, "empty cells, low LiPo: a warning");
@@ -333,6 +378,14 @@ int main()
 		Check(Parse("3.912,1795000000,0.6512,1.234,3,1795003600,133.50", seven) && seven.chargeStart == 1795003600 &&
 				  seven.learnFrom == -1,
 			  "seven-field form: learning waits");
+		State eight;
+		Check(Parse("3.912,1795000000,0.6512,2.500,3,0,-1.00,1795000000", eight) && Near(eight.factor, 1.0) &&
+				  eight.sampleSoc < 0 && eight.learnFrom == -1 && Near(eight.lastVoltage, 3.912) && eight.level == Level::Day,
+			  "eight-field form (until rc.33): the factor belongs to the old table, learning starts again");
+		State p;
+		p.partialSince = 1795000000;
+		State q;
+		Check(Parse(Serialize(p), q) && q.partialSince == 1795000000, "partialSince round trip");
 		State f;
 		f.learnFrom = 1795010800;
 		State g;

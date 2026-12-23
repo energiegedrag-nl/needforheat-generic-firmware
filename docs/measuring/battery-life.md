@@ -87,6 +87,22 @@ What this shows:
   wake-up (setup without Wi-Fi: the difference between the optimistic and the conservative columns).
 * The largest uncertainty is the cost of a wake-up without Wi-Fi with the current firmware; measure it first.
 
+### Measured in December 2026
+
+One living room module (LRM v2.0.0-rc.21 to rc.30, measuring every 10 minutes, uploads every 3 hours, indoors) with one
+set of 3 × IKEA LADDA, from 4 to 22 December 2026. Times on USB are left out; the end is the resting voltage of 3.60 V at
+which the module switches itself off since rc.33.
+
+| | Hours | Days |
+|---|---:|---:|
+| LiPo alone, from the end of a BatteryBASE charge (one run) | 163 | 6.8 |
+| One set of LADDA: 7 full charges, 32.9 h apart (31.7 to 34.0 h) | 230 | 9.6 |
+| LiPo left when the set is found empty | 131 | 5.5 |
+| Full LiPo and a full set (31 + 230 + 131 h, added up) | 392 | 16.3 |
+
+So the LRM uses more than the optimistic column above; the conservative one (6.9 and 16.8 days) is close. The battery
+monitor uses this discharge since December 2026. Alkaline cells are not measured yet.
+
 ## 4. Deliberate buffering
 
 The firmware already keeps measurements that are not uploaded yet in a power-loss-safe ring log on flash (`FlashLog`
