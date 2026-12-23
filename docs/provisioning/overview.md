@@ -24,6 +24,8 @@ The QR code holds `NFH:` followed by 24 Base32 characters, which fits in a small
 
 The device's Bluetooth name follows from bytes 1–5 (`%04X-%02X%02X%02X`, for example `FE2E-979798`), and that is also the device name on the server. The device logs the payload on its serial console after boot (`QR Code Payload: …`); that is where the Cockpit's flash station reads it. The format is defined in `include/util/provisioning_code.hpp`; builds with `CONFIG_NFH_QR_V1_JSON` still show the old JSON code for old apps.
 
+While a CoreInk that is not paired is switched off, its screen does not show this code but a link: `HTTPS://ENERGIEGEDRAG.NL/NFH/` followed by the four hexadecimal digits of bytes 1–2 (`4F45` for the smart meter module). That page leads to the app and the manual of the device. The pairing code appears when the device is switched on, so it cannot be read or photographed while the device is in the post. The link is in capitals because the QR code then stays as small as the pairing code; another deployment sets its own with `CONFIG_NFH_DEVICE_INFO_URL` (at most 43 characters, capitals, no lower case).
+
 ## Server choice
 
 A device has a built-in server and, with `CONFIG_NFH_ALT_SERVER_HOSTNAMES`, a list of other servers the app may choose. During provisioning the app sends `{"server":"<host>"}` to the custom endpoint `nfh-config`; the device only accepts host names compiled into its firmware, so it cannot be pointed anywhere else. One release can thus serve both the test and the production server.

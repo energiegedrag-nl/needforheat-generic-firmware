@@ -84,7 +84,9 @@ public:
 	std::string DrawBlank();
 	std::string DrawQR(const std::string &payload, int padding, const std::string &text);
 	std::string DrawProvisioningQR(const std::string &payload, const std::string &deviceName,
-								   const std::string &displayName, const std::string &version, bool poweredOn = true);
+								   const std::string &displayName, const std::string &version);
+	/** Not paired and switched off: a link to the manual and the app instead of the (secret) pairing code. */
+	std::string DrawSwitchedOffQR(const std::string &url, const std::string &displayName, const std::string &version);
 	std::string DrawSteps(const std::string &title, const std::string &titleRight, const std::vector<Step> &steps,
 						  const std::string &message, const std::string &footer);
 	std::string DrawMessage(const std::string &title, const std::vector<std::string> &paragraphs,
@@ -93,6 +95,9 @@ public:
 	std::string DrawMenu(const std::vector<std::string> &lines, int highlightedLine);
 
 private:
+	/** Header with name and version, QR code of PROVISIONING_QR_SIZE and a caption; the caller adds the footer. */
+	void DrawDeviceQR(const std::string &payload, const std::string &caption, const std::string &displayName,
+					  const std::string &version);
 	void Begin();
 	void Header(const std::string &left, const std::string &right, int leftIndent = 0, const std::string &badge = "",
 				int battery = -1);
