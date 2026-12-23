@@ -140,19 +140,20 @@ namespace UploadPolicy
 	/**
 	 * Whether a round on battery uploads.
 	 * - After a failed upload: not before the retry time (1, 2, 4, 8 ... rounds, at most up to the next upload moment).
-	 *   This also holds when the buffer fills up: a full buffer gives no extra Wi-Fi tries.
+	 *   This also holds for an early upload: a full buffer gives no extra Wi-Fi tries.
 	 * - Always when the clock or the last upload is unknown (just flashed or provisioned), or when the clock went back.
-	 * - When the buffer is half full (long intervals with many properties).
+	 * - When something cannot wait for the schedule (early): the buffer is half full (long intervals with many
+	 *   properties), or the server does not know the current intervals yet.
 	 * - Else when there was no successful upload since the last upload moment.
 	 */
 	inline bool IsUploadDue(int64_t now, const State &state, bool clockSynced, int64_t utcOffset_s, int64_t interval_s,
-							bool bufferHalfFull)
+							bool early)
 	{
 		if (state.failures > 0 && clockSynced && now < state.nextRetry && state.nextRetry - now <= interval_s)
 			return false;
 		if (!clockSynced || state.lastUpload <= 0 || now < state.lastUpload)
 			return true;
-		if (bufferHalfFull)
+		if (early)
 			return true;
 		return state.lastUpload < SlotAtOrBefore(now, utcOffset_s, interval_s);
 	}

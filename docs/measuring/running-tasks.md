@@ -18,7 +18,7 @@ The [scheduler](scheduling.md) runs *tasks*. The library brings generic tasks; y
 Besides these tasks the library itself adds, at the right moments:
 
 * `booted_fw` (the firmware version) at the first start of a new version, after a USB flash and after an over-the-air update;
-* `measurement_interval__s`, `upload_interval__s` and `upload_offset__s` at the first start and whenever they change, so that the server and the app know what to expect from this device;
+* `measurement_interval__s`, `upload_interval__s` and `upload_offset__s` at the first start and whenever they change (the upload interval also when power from outside comes or goes), so that the server and the app know what to expect from this device;
 * on the CoreInk, diagnostics only when something went wrong: `prev_round_stage` (where an earlier round got stuck), `power_off_failures` (the power stayed on when the device tried to switch off) and `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` (the state of the real-time clock alarm).
 
 ### Heartbeat
