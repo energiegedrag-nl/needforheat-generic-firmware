@@ -100,6 +100,10 @@ which the module switches itself off since rc.33.
 | LiPo left when the set is found empty | 131 | 5.5 |
 | Full LiPo and a full set (31 + 230 + 131 h, added up) | 392 | 16.3 |
 
+From rc.34 a module with cells in its BatteryBASE switches off at 3.65 V instead of 3.60 V. That takes about 15 h off the
+last two rows: 116 h (4.8 days) after the set is found empty, 377 h (15.7 days) in all. Reason: at 3.61 V the BatteryBASE
+hardware started a charge from the empty set by itself.
+
 So the LRM uses more than the optimistic column above; the conservative one (6.9 and 16.8 days) is close. The battery
 monitor uses this discharge since December 2026. Alkaline cells are not measured yet.
 

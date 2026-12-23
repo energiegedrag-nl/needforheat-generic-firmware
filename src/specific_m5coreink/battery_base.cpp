@@ -295,6 +295,12 @@ namespace M5CoreInkSpecific
                 InhibitLocked();
         }
 
+        bool CellsIn()
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            return s_status.present && BatteryBase::CellsIn(s_status.cells_V);
+        }
+
         double CellsLeft_J()
         {
             std::lock_guard<std::mutex> lock(s_mutex);

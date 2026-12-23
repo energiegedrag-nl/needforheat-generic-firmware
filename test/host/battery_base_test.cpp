@@ -257,6 +257,8 @@ int main()
 		Check(Near(Left_mAh(s), 61), "past the capacity: a tenth until the cells are empty at rest");
 	}
 
+	Check(CellsIn(3.53) && !CellsIn(0.010) && CellsIn(-1), "cells in the holder; a failed reading counts as yes");
+
 	// Cells: NVS text.
 	{
 		CellsState s;

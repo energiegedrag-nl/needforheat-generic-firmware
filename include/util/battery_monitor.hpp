@@ -25,25 +25,41 @@
 #ifndef NFH_BATTERY_SWITCH_OFF_V
 #define NFH_BATTERY_SWITCH_OFF_V 3.60
 #endif
+// The same with cells in a BatteryBASE. On 23-12-2026 U3 started a charge from an empty set at 3.608 V at rest, so 3.60 V
+// came too late there. 3.65 V is a margin above that one event, not a measured minimum; it costs about 15 h of 16 days.
+#ifndef NFH_BATTERY_SWITCH_OFF_CELLS_V
+#define NFH_BATTERY_SWITCH_OFF_CELLS_V 3.65
+#endif
 
 namespace BatteryMonitor
 {
 	constexpr double SWITCH_OFF_V = NFH_BATTERY_SWITCH_OFF_V;
+	constexpr double SWITCH_OFF_CELLS_V = NFH_BATTERY_SWITCH_OFF_CELLS_V;
+	constexpr double WARN_V = 3.65;		  // at least Critical from here
+	constexpr double WARN_CELLS_V = 3.68; // the same with cells in a BatteryBASE
 	constexpr double SWITCH_OFF_AT_ONCE_V = 3.50; // no second reading needed any more
 	constexpr double PLAUSIBLE_V = 2.0;			  // below this the reading failed: the CoreInk does not run on it
+
+	/** The switch-off voltage, with or without cells in a BatteryBASE; 0 when the build never switches off. */
+	inline constexpr double SwitchOffVoltage(bool cellsIn)
+	{
+		if (SWITCH_OFF_V <= 0)
+			return 0;
+		return cellsIn && SWITCH_OFF_CELLS_V > SWITCH_OFF_V ? SWITCH_OFF_CELLS_V : SWITCH_OFF_V;
+	}
 
 	/**
 	 * Whether a module with this resting voltage (at boot, before Wi-Fi) has to switch off after this round. One low
 	 * reading is not enough, since it then stays off until someone acts: the next round on battery must be low too,
 	 * unless the voltage is at or below SWITCH_OFF_AT_ONCE_V. onBattery: the RTC alarm switched the module on, so it was
 	 * off (a start by hand or USB never switches off). charging: a BatteryBASE charges the LiPo.
-	 * low: an earlier reading was low; kept by the caller between rounds (NVS) and updated here.
+	 * cellsIn: cells in a BatteryBASE, so the higher limit. low: an earlier reading was low; kept by the caller between rounds (NVS) and updated here.
 	 */
-	inline bool SwitchOffDue(double rest_V, bool onBattery, bool charging, bool &low)
+	inline bool SwitchOffDue(double rest_V, bool onBattery, bool charging, bool &low, bool cellsIn = false)
 	{
 		if (rest_V < PLAUSIBLE_V)
 			return false;
-		if (charging || rest_V > SWITCH_OFF_V)
+		if (charging || rest_V > SwitchOffVoltage(cellsIn))
 		{
 			low = false;
 			return false;
@@ -101,10 +117,18 @@ namespace BatteryMonitor
 		// Below this the cell is treated as empty: where the module switches itself off (3.40 V when it never does), so
 		// the hours left count down to that moment.
 		double emptySoc = SocFromVoltage(SWITCH_OFF_V > 3.40 ? SWITCH_OFF_V : 3.40);
-		double criticalSoc = SocFromVoltage(3.65); // at least Critical, whatever the hours say: about 15 h before the
+		double criticalSoc = SocFromVoltage(WARN_V); // at least Critical, whatever the hours say: about 15 h before the
 												   // switch-off at 3.60 V, so the warning comes by day
 	};
 
+
+	/** Set where the battery counts as empty and nearly empty, with or without cells in a BatteryBASE. */
+	inline void SetLimits(Model &model, bool cellsIn)
+	{
+		const double off_V = SwitchOffVoltage(cellsIn);
+		model.emptySoc = SocFromVoltage(off_V > 3.40 ? off_V : 3.40);
+		model.criticalSoc = SocFromVoltage(cellsIn && off_V > 0 ? WARN_CELLS_V : WARN_V);
+	}
 
 	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default
 	constexpr double MAX_FACTOR = 20.0; // or 20 times more (one that does not switch off between rounds: about 14 times)

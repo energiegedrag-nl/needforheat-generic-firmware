@@ -104,6 +104,12 @@ namespace BatteryBase
 		return rest_V >= m.alkalineAbove_V ? Chemistry::Alkaline : Chemistry::NiMH;
 	}
 
+	/** Cells in the holder? A failed reading (negative) counts as yes: the careful side for the switch-off voltage. */
+	inline bool CellsIn(double cells_V, const CellsModel &m = CellsModel())
+	{
+		return cells_V < 0 || cells_V >= m.absentBelow_V;
+	}
+
 	/** The model's capacity of a kind of set. */
 	inline double Capacity_mAh(Chemistry c, const CellsModel &m = CellsModel())
 	{

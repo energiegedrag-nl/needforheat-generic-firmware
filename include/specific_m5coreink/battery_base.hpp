@@ -49,6 +49,9 @@ namespace M5CoreInkSpecific
         /** The latest status (present = false without a BatteryBASE). */
         Status GetStatus();
 
+        /** A BatteryBASE with cells in it (at the latest reading): the module then switches off at a higher voltage. */
+        bool CellsIn();
+
         /** Energy the cells can still put into the LiPo (J); -1 without a BatteryBASE or before its first reading. */
         double CellsLeft_J();
 

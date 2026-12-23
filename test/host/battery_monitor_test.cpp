@@ -51,6 +51,25 @@ int main()
 		Check(!SwitchOffDue(0.0, true, false, low) && low, "no reading: the mark stays");
 	}
 
+	// With cells in a BatteryBASE the limits are higher: its hardware started a charge from empty cells at 3.608 V.
+	{
+		bool low = false;
+		Check(!SwitchOffDue(3.66, true, false, low, true) && !low, "cells in, 3.66 V: stays on");
+		Check(!SwitchOffDue(3.65, true, false, low, true) && low, "cells in, 3.65 V: first low round");
+		Check(SwitchOffDue(3.64, true, false, low, true), "cells in: off at the second low round, before 3.608 V");
+		Check(!SwitchOffDue(3.64, true, false, low, false) && !low, "cells taken out: stays on until 3.60 V");
+		Model with, without;
+		SetLimits(with, true);
+		SetLimits(without, false);
+		Check(Near(without.emptySoc, Model().emptySoc) && Near(without.criticalSoc, Model().criticalSoc), "no cells: the model's limits");
+		Check(LevelFor(30, SocFromVoltage(3.68), with, Level::Ok) == Level::Critical, "cells in: nearly empty from 3.68 V");
+		Check(LevelFor(30, SocFromVoltage(3.70), with, Level::Ok) == Level::Ok, "cells in, 3.70 V: not yet");
+		Check(LevelFor(30, SocFromVoltage(3.68), without, Level::Ok) == Level::Ok, "no cells, 3.68 V: not yet");
+		Check(LevelFor(0, SocFromVoltage(3.65), with, Level::Critical) == Level::Empty, "cells in: empty at 3.65 V");
+		const double less_h = HoursLeft(0.5, without, 1.0) - HoursLeft(0.5, with, 1.0);
+		Check(less_h > 13 && less_h < 16, "cells in: about 15 h less");
+	}
+
 	// USB: near 4.2 V, a clear rise between two readings, or a full cell held by the charger.
 	State s;
 	Check(OnUsb(4.18, s), "usb by voltage");
