@@ -628,7 +628,7 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 	int valueMax = W - 2 * MARGIN - unitWidth;
 	const lgfx::IFont *candidates[] = {IsNumber(status.bigValue) ? m_fonts.bigNumber : m_fonts.bigText,
 									   IsNumber(status.bigValue) ? m_fonts.bigNumber2 : m_fonts.bigText,
-									   m_fonts.bigText, m_fonts.value};
+									   m_fonts.bigText, m_fonts.value, m_fonts.title};
 	for (auto font : candidates)
 	{
 		m_canvas.setFont(font);
@@ -648,7 +648,15 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 	// equally. So "20,5°C" gets a wider tile than "48%" or "2" and keeps the large font (21-11). When the values do
 	// not fit together, all tiles get the same width and a value that does not fit gets a smaller font, as before.
 	size_t n = std::min<size_t>(status.tiles.size(), 3);
-	if (n > 0)
+	const bool advice = n == 1 && status.tiles[0].second.empty();
+	if (advice)
+	{
+		// What to do about the main text, e.g. "controleer de kabel": a sentence instead of tiles.
+		m_canvas.fillRect(0, STATUS_TILES_LINE, W, 2, BLACK);
+		m_canvas.setFont(m_fonts.text);
+		WrapText(status.tiles[0].first, MARGIN, STATUS_TILE_LABEL_BASE, W - 2 * MARGIN, LINE_HEIGHT, bottom - 4);
+	}
+	else if (n > 0)
 	{
 		std::vector<int> widths(n, W / static_cast<int>(n));
 		int needed = 0;
