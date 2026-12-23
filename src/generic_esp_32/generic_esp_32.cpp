@@ -176,7 +176,8 @@ namespace GenericESP32Firmware
         constexpr uint32_t BATTERY_MAX_SKIP_ROUNDS = 5;
         static std::atomic<bool> s_wifiStarted{false};      // StartWireless ran: provisioned, normal operation
         static std::atomic<bool> s_skipWifiThisRound{false}; // on battery: no search this round (backoff)
-        static std::atomic<bool> s_deferUpload{false};       // on battery: no upload this round (TODO #batch)
+        static std::atomic<bool> s_deferUpload{false};       // no upload this round (TODO #batch)
+        static std::atomic<bool> s_uploadTried{false};       // an upload was tried since this start
         static std::atomic<int> s_reconnectDelay_s{RECONNECT_FIRST_S};
         static std::atomic<time_t> s_wifiLostAt{0};
         static std::atomic<time_t> s_nextWifiAttemptAt{0};
@@ -956,29 +957,23 @@ namespace GenericESP32Firmware
         }
 
         /**
-         * On battery with a buffer on flash the upload follows the schedule; on mains, or without the buffer (the
-         * measurements would be lost at the power-off), every round.
+         * With a buffer on flash the upload follows a schedule: on battery, and with power from outside when that has an
+         * upload interval longer than a round (NFH_POWER_UPLOAD_INTERVAL_S). Else every round; without the buffer the
+         * measurements would be lost at the power-off.
          */
         bool UploadFollowsSchedule()
         {
-#ifdef M5STACK_COREINK
-            return !OnMains() && SecureUpload::PersistentStore::GetInstance().Available();
-#else
-            return false;
-#endif
+            return SecureUpload::PersistentStore::GetInstance().Available() &&
+                   (!OnMains() || ScheduledUploadInterval_s() > Scheduler::ShortestInterval());
         }
 
         /**
-         * The upload interval this device keeps to now: the schedule on battery, every round with power from outside (USB,
-         * or a device's own charger such as a smart meter that charges the P1 reader) or without a buffer on flash.
+         * The upload interval this device keeps to now: the schedule for battery or for power from outside (USB, or a
+         * device's own charger such as a smart meter that charges the P1 reader), else every round.
          */
         int64_t UploadIntervalNow_s()
         {
-#ifdef M5STACK_COREINK
-            if (UploadFollowsSchedule())
-                return ScheduledUploadInterval_s();
-#endif
-            return Scheduler::ShortestInterval();
+            return UploadFollowsSchedule() ? ScheduledUploadInterval_s() : Scheduler::ShortestInterval();
         }
 
         /** "measurement/upload/offset" in seconds, as they apply now (NVS reported_iv holds the last report). */
@@ -1010,8 +1005,13 @@ namespace GenericESP32Firmware
         {
             s_wifiStarted = true;
             bool mains = OnMains();
-            // Wi-Fi is the cost of a round on battery: ask the scheduler whether the upload task runs this round.
-            const bool scheduled = !mains && UploadFollowsSchedule();
+            // Wi-Fi is the cost of a round on battery, and takes from the charge with power: ask the scheduler whether the
+            // upload task runs this round. A device without an RTC needs Wi-Fi at every start, for the time.
+#ifdef M5STACK_COREINK
+            const bool scheduled = UploadFollowsSchedule();
+#else
+            const bool scheduled = false;
+#endif
             if (!s_wifiInitialized && scheduled &&
                 !Scheduler::RunsThisRound(GenericTasks::UPLOAD_TASK_NAME, time(nullptr)))
             {
@@ -1528,6 +1528,7 @@ namespace GenericESP32Firmware
 #endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 
         s_deviceTypeName = deviceTypeName;
+        Scheduler::SetPowerCheck(OnMains);
 
         ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
         RoundTrace::Begin();
@@ -1759,7 +1760,8 @@ namespace GenericESP32Firmware
 
     int64_t ScheduledUploadInterval_s()
     {
-        return UploadPolicy::EffectiveUploadInterval(UploadPolicy::BATTERY_UPLOAD_INTERVAL_S,
+        return UploadPolicy::EffectiveUploadInterval(OnMains() ? UploadPolicy::POWER_UPLOAD_INTERVAL_S
+                                                               : UploadPolicy::BATTERY_UPLOAD_INTERVAL_S,
                                                       Scheduler::ShortestInterval());
     }
 
@@ -1814,10 +1816,14 @@ namespace GenericESP32Firmware
     bool UploadDueThisRound(time_t roundTime)
     {
         if (!UploadFollowsSchedule())
-            return true; // on mains (or without a buffer on flash): every round
+            return true; // no schedule with power from outside, or no buffer on flash: every round
 #ifdef M5STACK_COREINK
-        if (!rtc_woken_by_alarm())
-            return true; // a start by hand (power button, reset, flashing) uploads
+        // A start by hand (power button, reset, flashing) uploads; with power the module may then stay on, so only until
+        // the first try. Waking by the timer from the sleep between rounds on USB is no start by hand.
+        const bool timerWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                               esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+        if (!rtc_woken_by_alarm() && !timerWake && !s_uploadTried)
+            return true;
         if (M5CoreInkSpecific::LastRoundOnBattery())
             return true; // it switches off after this round: send what waits, whatever the schedule or the backoff
 #endif
@@ -1831,7 +1837,7 @@ namespace GenericESP32Firmware
         // an upload every round, and report missed uploads for hours. After a failure the backoff still applies.
         const bool early = SecureUpload::PersistentStore::GetInstance().Fill() >= 0.5 || IntervalsUnknownToServer();
         const bool due = UploadPolicy::IsUploadDue(now, state, ClockSynced(now), UtcOffsetAt(now), interval, early);
-        ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u failed, %u waiting).", due ? "now" : "later",
+        ESP_LOGI(TAG, "Upload %s (last upload %lld s ago, %u failed, %u waiting).", due ? "now" : "later",
                  static_cast<long long>(state.lastUpload > 0 ? now - state.lastUpload : -1),
                  static_cast<unsigned>(state.failures),
                  static_cast<unsigned>(SecureUpload::PersistentStore::GetInstance().Pending()));
@@ -1840,6 +1846,7 @@ namespace GenericESP32Firmware
 
     void RecordUploadAttempt(bool success)
     {
+        s_uploadTried = true;
         const time_t now = time(nullptr);
         auto before = LoadUploadState();
         auto after = UploadPolicy::AfterAttempt(before, success, now, UtcOffsetAt(now), ScheduledUploadInterval_s(),
@@ -2246,10 +2253,10 @@ namespace GenericESP32Firmware
         return static_cast<int64_t>(Scheduler::ShortestInterval());
     }
 
-    /** The upload interval that applies now: every round on mains, the upload schedule on battery. */
+    /** The upload interval that applies now. */
     int64_t UploadIntervalForScreen_s()
     {
-        return OnMains() ? MeasurementIntervalForScreen_s() : ScheduledUploadInterval_s();
+        return UploadIntervalNow_s();
     }
 
     void DrawStatus(Screen::Status status, time_t measured)

@@ -63,6 +63,15 @@ namespace UploadPolicy
 #endif
 	constexpr int64_t BATTERY_UPLOAD_INTERVAL_S = NFH_BATTERY_UPLOAD_INTERVAL_S;
 
+	/**
+	 * With power from outside (USB, or a device's own charger): 0 (default) uploads every round. A device that measures
+	 * more often than its data has to arrive sets an interval here, for example 900 for every quarter of an hour.
+	 */
+#ifndef NFH_POWER_UPLOAD_INTERVAL_S
+#define NFH_POWER_UPLOAD_INTERVAL_S 0
+#endif
+	constexpr int64_t POWER_UPLOAD_INTERVAL_S = NFH_POWER_UPLOAD_INTERVAL_S;
+
 	/** Longest upload interval (the last entry of the server's interval list). */
 	constexpr int64_t MAX_UPLOAD_INTERVAL_S = 24 * 60 * 60;
 
@@ -75,15 +84,18 @@ namespace UploadPolicy
 	constexpr int64_t UPLOAD_OFFSET_S = 0;
 
 	/**
-	 * The upload interval to use: whole hours that divide a day (1, 2, 3, 4, 6, 8, 12, 24 h), so the upload moments are
-	 * the same clock times every day, like the cron expression; else the measurement interval (upload every round).
-	 * Also never shorter than the measurement interval.
+	 * The upload interval to use: whole hours that divide a day (1, 2, 3, 4, 6, 8, 12, 24 h) or whole minutes that divide
+	 * an hour (such as 15 or 30 min), so the upload moments are the same clock times every day, like the cron expression;
+	 * else the measurement interval (upload every round). Also never shorter than the measurement interval, and a multiple
+	 * of it: an upload moment between two rounds would shift to the next round.
 	 */
 	inline int64_t EffectiveUploadInterval(int64_t wanted_s, int64_t measurementInterval_s)
 	{
 		if (wanted_s <= measurementInterval_s)
 			return measurementInterval_s;
-		if (wanted_s > MAX_UPLOAD_INTERVAL_S || wanted_s % 3600 != 0 || MAX_UPLOAD_INTERVAL_S % wanted_s != 0)
+		const bool hours = wanted_s % 3600 == 0 && MAX_UPLOAD_INTERVAL_S % wanted_s == 0;
+		const bool minutes = wanted_s % 60 == 0 && 3600 % wanted_s == 0;
+		if (wanted_s > MAX_UPLOAD_INTERVAL_S || !(hours || minutes) || wanted_s % measurementInterval_s != 0)
 			return measurementInterval_s;
 		return wanted_s;
 	}

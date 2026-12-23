@@ -43,6 +43,8 @@ namespace Scheduler
 		uint32_t id;
 		/** Optional: decides per round whether the task runs, instead of the interval (see SetRunCondition). */
 		bool (*runsThisRound)(time_t roundTime) = nullptr;
+		/** Optional: the interval with power from outside (see SetIntervalWithPower); 0 seconds: interval_s. */
+		Interval intervalWithPower_s = static_cast<Interval>(0);
 	};
 
 	/**
@@ -83,6 +85,15 @@ namespace Scheduler
 	 * Scheduler::Start().
 	 */
 	void SetRunCondition(const std::string &name, bool (*runsThisRound)(time_t roundTime));
+
+	/**
+	 * Another interval for a task while there is power from outside (USB, or a device's own charger): for example more
+	 * measurements than on battery. Follows the power within a round. Call before GenericESP32Firmware::Initialize().
+	 */
+	void SetIntervalWithPower(const std::string &name, Interval interval_s);
+
+	/** Set by the generic firmware: tells whether there is power from outside now. */
+	void SetPowerCheck(bool (*hasPower)());
 
 	/**
 	 * Whether the task runs in the round at roundTime (its condition or its interval). Lets code that runs before the
