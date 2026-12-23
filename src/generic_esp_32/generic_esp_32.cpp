@@ -968,33 +968,37 @@ namespace GenericESP32Firmware
 #endif
         }
 
-        /** Upload measurement_interval__s, upload_interval__s and upload_offset__s when they changed (NVS reported_iv). */
-        void ReportIntervals()
+        /**
+         * The upload interval this device keeps to now: the schedule on battery, every round with power from outside (USB,
+         * or a device's own charger such as a smart meter that charges the P1 reader) or without a buffer on flash.
+         */
+        int64_t UploadIntervalNow_s()
         {
-            const time_t now = time(nullptr);
-            if (!ClockSynced(now))
-                return; // the measurements would be dropped as implausible: next start
-            const int measurement = static_cast<int>(Scheduler::ShortestInterval());
 #ifdef M5STACK_COREINK
-            const int upload = static_cast<int>(ScheduledUploadInterval_s()); // on battery; on USB every round
-#else
-            const int upload = measurement; // on mains: every round
+            if (UploadFollowsSchedule())
+                return ScheduledUploadInterval_s();
 #endif
-            const int offset = static_cast<int>(UploadPolicy::UPLOAD_OFFSET_S);
-            const std::string current = std::to_string(measurement) + "/" + std::to_string(upload) + "/" + std::to_string(offset);
-            std::string reported;
-            if (NVS::Get(NVS_NAMESPACE, "reported_iv", reported) == ESP_OK && reported == current)
-                return;
-            ESP_LOGI(TAG, "Reporting intervals %s (last reported: %s).", current.c_str(),
-                     reported.empty() ? "none" : reported.c_str());
-            Measurements::Measurement::AddFormatter("measurement_interval__s", "%d");
-            Measurements::Measurement::AddFormatter("upload_interval__s", "%d");
-            Measurements::Measurement::AddFormatter("upload_offset__s", "%d");
-            auto &queue = SecureUpload::Queue::GetInstance();
-            queue.AddMeasurement(Measurements::Measurement("measurement_interval__s", measurement, now));
-            queue.AddMeasurement(Measurements::Measurement("upload_interval__s", upload, now));
-            queue.AddMeasurement(Measurements::Measurement("upload_offset__s", offset, now));
-            NVS::Set(NVS_NAMESPACE, "reported_iv", current);
+            return Scheduler::ShortestInterval();
+        }
+
+        /** "measurement/upload/offset" in seconds, as they apply now (NVS reported_iv holds the last report). */
+        std::string IntervalsNow()
+        {
+            return std::to_string(static_cast<int>(Scheduler::ShortestInterval())) + "/" +
+                   std::to_string(static_cast<int>(UploadIntervalNow_s())) + "/" +
+                   std::to_string(static_cast<int>(UploadPolicy::UPLOAD_OFFSET_S));
+        }
+
+        // Set while a report of the intervals waits for a successful upload, kept across power-offs.
+        constexpr const char *NVS_KEY_INTERVALS_WAITING = "iv_waiting";
+
+        /** Whether the server does not know the intervals that apply now: they changed, or their report still waits. */
+        bool IntervalsUnknownToServer()
+        {
+            std::string text;
+            if (NVS::Get(NVS_NAMESPACE, NVS_KEY_INTERVALS_WAITING, text) == ESP_OK && text == "1")
+                return true;
+            return NVS::Get(NVS_NAMESPACE, "reported_iv", text) != ESP_OK || text != IntervalsNow();
         }
 
         /**
@@ -1650,11 +1654,6 @@ namespace GenericESP32Firmware
             }
         }
 
-        // The intervals this firmware works with, next to booted_fw: the server keeps them per device, so they stay known
-        // when the firmware version has long left the mirror (TODO #batch, server-api TODO #interval). Sent when they
-        // differ from the last report: a new version, or (later) new intervals from the server.
-        ReportIntervals();
-
         RoundTrace::Mark(RoundTrace::Ready);
         ESP_LOGI(TAG, "Finished initialization.");
     }
@@ -1789,6 +1788,29 @@ namespace GenericESP32Firmware
         return true;
     }
 
+    void ReportIntervals()
+    {
+        const time_t now = time(nullptr);
+        if (!ClockSynced(now))
+            return; // the measurements would be dropped as implausible: next round
+        const std::string current = IntervalsNow();
+        std::string reported;
+        if (NVS::Get(NVS_NAMESPACE, "reported_iv", reported) == ESP_OK && reported == current)
+            return;
+        ESP_LOGI(TAG, "Reporting intervals %s (last reported: %s).", current.c_str(),
+                 reported.empty() ? "none" : reported.c_str());
+        Measurements::Measurement::AddFormatter("measurement_interval__s", "%d");
+        Measurements::Measurement::AddFormatter("upload_interval__s", "%d");
+        Measurements::Measurement::AddFormatter("upload_offset__s", "%d");
+        auto &queue = SecureUpload::Queue::GetInstance();
+        queue.AddMeasurement(Measurements::Measurement("measurement_interval__s",
+                                                       static_cast<int>(Scheduler::ShortestInterval()), now));
+        queue.AddMeasurement(Measurements::Measurement("upload_interval__s", static_cast<int>(UploadIntervalNow_s()), now));
+        queue.AddMeasurement(Measurements::Measurement("upload_offset__s", static_cast<int>(UploadPolicy::UPLOAD_OFFSET_S), now));
+        NVS::Set(NVS_NAMESPACE, NVS_KEY_INTERVALS_WAITING, std::string("1"));
+        NVS::Set(NVS_NAMESPACE, "reported_iv", current);
+    }
+
     bool UploadDueThisRound(time_t roundTime)
     {
         if (!UploadFollowsSchedule())
@@ -1805,8 +1827,10 @@ namespace GenericESP32Firmware
         const time_t now = roundTime > 0 ? roundTime : time(nullptr);
         const auto state = LoadUploadState();
         const int64_t interval = ScheduledUploadInterval_s();
-        const bool halfFull = SecureUpload::PersistentStore::GetInstance().Fill() >= 0.5;
-        const bool due = UploadPolicy::IsUploadDue(now, state, ClockSynced(now), UtcOffsetAt(now), interval, halfFull);
+        // Changed intervals cannot wait for the schedule: after the power from outside is gone the app would still expect
+        // an upload every round, and report missed uploads for hours. After a failure the backoff still applies.
+        const bool early = SecureUpload::PersistentStore::GetInstance().Fill() >= 0.5 || IntervalsUnknownToServer();
+        const bool due = UploadPolicy::IsUploadDue(now, state, ClockSynced(now), UtcOffsetAt(now), interval, early);
         ESP_LOGI(TAG, "On battery: upload %s (last upload %lld s ago, %u failed, %u waiting).", due ? "now" : "later",
                  static_cast<long long>(state.lastUpload > 0 ? now - state.lastUpload : -1),
                  static_cast<unsigned>(state.failures),
@@ -1824,6 +1848,9 @@ namespace GenericESP32Firmware
             NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_FAILURES, after.failures);
         if (after.nextRetry != before.nextRetry)
             NVS::Set(NVS_NAMESPACE, NVS_KEY_UPLOAD_RETRY, static_cast<uint32_t>(after.nextRetry));
+        std::string waiting;
+        if (success && NVS::Get(NVS_NAMESPACE, NVS_KEY_INTERVALS_WAITING, waiting) == ESP_OK && waiting == "1")
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_INTERVALS_WAITING, std::string("0"));
         if (!success)
             ESP_LOGW(TAG, "Upload failed (%u in a row); next try not before %lld s from now.",
                      static_cast<unsigned>(after.failures), static_cast<long long>(after.nextRetry - now));

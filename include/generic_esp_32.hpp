@@ -92,6 +92,12 @@ namespace GenericESP32Firmware
     bool UploadDeferred();
 
     /**
+     * Queue measurement_interval__s, upload_interval__s and upload_offset__s when they differ from the last report: at the
+     * first start, and when the upload interval changes because power from outside comes or goes. Called before an upload.
+     */
+    void ReportIntervals();
+
+    /**
      * Run condition of the upload task (Scheduler::SetRunCondition). On mains every round. On battery at the clock
      * times of the upload schedule (UploadPolicy), plus: a start by hand, a firmware version the server has not heard
      * of, a buffer half full; after a failed upload a retry after 1, 2, 4, 8 ... rounds, at most up to the next upload
