@@ -62,7 +62,9 @@ namespace
 			{"01b-provisioning-qr-release", [](ScreenLayout &l)
 			 { l.DrawProvisioningQR("NFH:EENCWPCNLYASGRLHRGV4333G", "NFH_3C4D5E", "Woonkamer", "v1.2.0"); }},
 			{"01d-provisioning-qr-off", [](ScreenLayout &l)
-			 { l.DrawProvisioningQR("NFH:EENCWPCNLYASGRLHRGV4333G", "NFH_3C4D5E", "Woonkamer", "v1.2.0", false); }},
+			 { l.DrawSwitchedOffQR("HTTPS://ENERGIEGEDRAG.NL/NFH/776B", "Woonkamer", "v1.2.0"); }},
+			{"01e-provisioning-qr-off-p1", [](ScreenLayout &l)
+			 { l.DrawSwitchedOffQR("HTTPS://ENERGIEGEDRAG.NL/NFH/4F45", "P1-lezer", "v2.0.0-rc.7"); }},
 			{"01c-provisioning-qr-p1", [](ScreenLayout &l)
 			 { l.DrawProvisioningQR("NFH:EENCWPCNLYASGRLHRGV4333G", "NFH_3C4D5E", "P1-lezer", "v1.1.0-rc.2"); }},
 			{"02a-steps-app-connected", [](ScreenLayout &l)

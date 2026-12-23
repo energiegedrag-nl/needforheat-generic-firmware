@@ -480,7 +480,27 @@ std::string ScreenLayout::DrawQR(const std::string &payload, int padding, const 
 }
 
 std::string ScreenLayout::DrawProvisioningQR(const std::string &payload, const std::string &deviceName,
-											 const std::string &displayName, const std::string &version, bool poweredOn)
+											 const std::string &displayName, const std::string &version)
+{
+	DrawDeviceQR(payload, deviceName, displayName, version);
+	// "Aan": e-ink keeps its image without power, so a participant cannot tell otherwise (4-12-2026).
+	if (displayName.empty())
+		Footer("", version);
+	else
+		Footer("Scan met app", "Aan");
+	return "prov:" + payload;
+}
+
+std::string ScreenLayout::DrawSwitchedOffQR(const std::string &url, const std::string &displayName,
+											const std::string &version)
+{
+	DrawDeviceQR(url, "Info? Scan!", displayName, version);
+	Footer("Uit", "Zet aan");
+	return "off:" + url;
+}
+
+void ScreenLayout::DrawDeviceQR(const std::string &payload, const std::string &caption, const std::string &displayName,
+								const std::string &version)
 {
 	Begin();
 	// Which device this is (a box can hold several CoreInks) and its firmware version in the header (relevant until
@@ -506,13 +526,7 @@ std::string ScreenLayout::DrawProvisioningQR(const std::string &payload, const s
 					PROVISIONING_QR_SIZE);
 	m_canvas.setFont(m_fonts.text);
 	m_canvas.setTextDatum(textdatum_t::baseline_center);
-	m_canvas.drawString(Fit(deviceName, W - 2 * MARGIN).c_str(), W / 2, PROVISIONING_NAME_BASE);
-	// On or off: the screen keeps the QR code without power, so a participant cannot tell otherwise (4-12-2026).
-	if (displayName.empty())
-		Footer("", version);
-	else
-		Footer(poweredOn ? "Scan met app" : "Uit", poweredOn ? "Aan" : "Zet aan");
-	return "prov:" + payload + (poweredOn ? "" : ":off");
+	m_canvas.drawString(Fit(caption, W - 2 * MARGIN).c_str(), W / 2, PROVISIONING_NAME_BASE);
 }
 
 std::string ScreenLayout::DrawSteps(const std::string &title, const std::string &titleRight,

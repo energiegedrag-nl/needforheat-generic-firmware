@@ -117,6 +117,13 @@ constexpr const char *DEVICE_SERVICE_NAME_PREFIX = "NFH-";
 constexpr const char *QR_CODE_PAYLOAD_TEMPLATE = "{\n\"ver\":\"v1\",\n\"name\":\"%s\",\n\"pop\":\"%s\",\n\"transport\":\"ble\"\n}";
 constexpr const char *POST_DEVICE_PAYLOAD_TEMPLATE = "{\n\"name\":\"%s\",\n\"device_type\":\"%s\",\n\"activation_token\":\"%s\"\n}";
 constexpr const char *ACTIVATION_POST_REQUEST_TEMPLATE = "{\"name\":\"%s\"}";
+// Link on the screen of a device that is not paired and switched off: this, plus the device type hash as in the
+// Bluetooth name (e.g. "4F45"). In capitals, so the QR code uses alphanumeric mode: at most 47 characters fit in
+// 25x25 modules, as large on the screen as the pairing code. Another deployment sets its own.
+#ifndef CONFIG_NFH_DEVICE_INFO_URL
+#define CONFIG_NFH_DEVICE_INFO_URL "HTTPS://ENERGIEGEDRAG.NL/NFH/"
+#endif
+static_assert(sizeof(CONFIG_NFH_DEVICE_INFO_URL) - 1 + 4 <= 47, "CONFIG_NFH_DEVICE_INFO_URL: at most 43 characters");
 constexpr const char *POST_PROVISIONING_INFO_TEXT = "  Info? Scan!  ";
 constexpr int LONG_BUTTON_PRESS_DURATION = 10 * 2; // Number of half seconds to wait: (10 s * 2 halfseconds)
 
@@ -250,7 +257,7 @@ namespace GenericESP32Firmware
         // Not a global reference to Screen::Instance(): that would build the screen (LovyanGFX init, vTaskDelay) during
         // static initialisation, before the FreeRTOS scheduler runs, and crash at boot on ESP-IDF 6.
 
-        void ShowSwitchedOffScreen(); // the provisioning QR code marked "Uit", when it is on the screen
+        void ShowSwitchedOffScreen(); // replaces the provisioning QR code, when that is on the screen
         static M5CoreInkSpecific::PowerOffTimeout s_powerOffTimeout(PRE_PROVISIONING_POWER_OFF_TIMEOUT_S,
                                                                     ShowSwitchedOffScreen);
 
@@ -261,7 +268,7 @@ namespace GenericESP32Firmware
         // Forward declare.
         std::string GetBearer();
 #ifdef M5STACK_COREINK
-        void ShowProvisioningQR(bool poweredOn = true);
+        void ShowProvisioningQR();
 #endif
 
 
@@ -358,8 +365,8 @@ namespace GenericESP32Firmware
             }
             else if (s_provisioningScreen)
             {
-                // Not provisioned: the QR code stays, marked "Uit" so the participant switches the device on first.
-                ShowProvisioningQR(false);
+                // Not provisioned: a link to the manual and the app replaces the pairing code.
+                ShowSwitchedOffScreen();
             }
 
             // Let the refresh finish and power the panel down before the power is cut; then off, also on USB (asleep
@@ -1059,16 +1066,20 @@ namespace GenericESP32Firmware
         }
 
 #if M5STACK_COREINK
-        void ShowProvisioningQR(bool poweredOn)
+        void ShowProvisioningQR()
         {
             Screen::Instance().DisplayProvisioningQR(s_provisioningQrPayload, GetDeviceServiceName(), s_shortName,
-                                           esp_app_get_description()->version, poweredOn);
+                                           esp_app_get_description()->version);
         }
 
         void ShowSwitchedOffScreen()
         {
             if (s_provisioningScreen)
-                ShowProvisioningQR(false);
+            {
+                // Service name "4F45-979798": the part before the dash is the hash of the device type.
+                Screen::Instance().DisplaySwitchedOffQR(CONFIG_NFH_DEVICE_INFO_URL + GetDeviceServiceName().substr(0, 4),
+                                                        s_shortName, esp_app_get_description()->version);
+            }
         }
 
         void PreActionTask(void *)
