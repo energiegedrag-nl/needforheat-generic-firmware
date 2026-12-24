@@ -102,6 +102,20 @@ int main()
 	}
 	check(many.size() == MAX_ENTRIES && Registered(many).size() == 2, "length");
 
+	// The meeting: 30 s into a round of 10 minutes; on battery in one of four upload rounds.
+	const int64_t round = 1798113600; // 2026-12-24 12:00 UTC
+	check(SecondsUntilMeeting(round + 7, 600, true) == 23 && SecondsUntilMeeting(round + 19, 600, true) == 11, "wait");
+	check(SecondsUntilMeeting(round + 32, 600, true) == 0 && SecondsUntilMeeting(round + 36, 600, true) == -1, "late");
+	check(SecondsUntilMeeting(round + 607, 600, true) == 23, "every round with power from outside");
+	check(SecondsUntilMeeting(round + 7, 30, true) == -1 && SecondsUntilMeeting(0, 600, true) == -1, "no meeting");
+	for (int64_t offset_h : {1, 2}) // uploads at local 0, 3, 6 ... h, in winter and in summer
+	{
+		int meetings = 0;
+		for (int64_t h = 0; h < 24; h += 3)
+			meetings += SecondsUntilMeeting(round + (h - offset_h) * 3600 + 7, 600, false) >= 0;
+		check(meetings == 2, "twice a day on battery");
+	}
+
 	// The Bluetooth name.
 	check(PairingName("") == "NeedForHeat_OK" && PairingName("Slaapkamer 2") == "NFH Slaapkamer 2", "pairing name");
 	check(PairingName("Andere ruimte") == "NFH Andere" && PairingName("Andere ruimte 2") == "NFH Andere 2", "short name");

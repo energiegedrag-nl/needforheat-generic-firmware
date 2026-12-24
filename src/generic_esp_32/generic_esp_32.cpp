@@ -1792,6 +1792,11 @@ namespace GenericESP32Firmware
         return connected;
     }
 
+    bool HasExternalPower()
+    {
+        return OnMains();
+    }
+
     bool UploadDeferred()
     {
         return s_deferUpload;
