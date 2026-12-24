@@ -14,10 +14,21 @@ The device sends a Bluetooth *name request* to each registered smartphone; every
 Participants register their smartphones themselves in the device menu:
 
 1. Press the dial, choose **Smartphones** and press again.
-2. Choose **+ toevoegen**: the device becomes visible over Bluetooth as `NeedForHeat_OK`.
-3. On the smartphone, open the Bluetooth settings and tap `NeedForHeat_OK`. A beep confirms it; the phone's name appears in the list.
+2. Choose **+ toevoegen**: the device becomes visible over Bluetooth under the name on its screen: `NFH` and its room, such as `NFH Slaapkamer`, or `NeedForHeat_OK` when no room was chosen in the app.
+3. On the smartphone, open the Bluetooth settings and tap that name. A beep confirms it; the phone's name appears in the list.
 
 A phone is removed by choosing its name in the same list. The participants' manual and FAQ in [needforheat-manuals](https://github.com/energiegedrag-nl/needforheat-manuals) describe this for participants.
+
+## Several devices in one home
+
+A smartphone has to be registered (or removed) on one device only: the devices of one account keep their lists the same, without the server ever getting a Bluetooth address.
+
+- The server gives all devices of an account the same secret, `home_key`, at activation and with every upload.
+- At every upload moment, the same clock time for all devices, a device calls out over its Wi-Fi radio (ESP-NOW, not through the router) with a digest of its list, encrypted with that secret (AES-256-GCM). A device with another list sends it; both keep the newest change per smartphone.
+- No answer is normal: most devices sleep. Every device keeps the whole list, with the removed smartphones marked, so it catches up at a later upload moment, also through a third device. On battery a change arrives within about 3 hours; **Nu meten** on both devices at the same time does it at once.
+- The devices must be within radio range and on the same Wi-Fi channel. In a home with several access points on different channels they may not hear each other; then register the smartphone on each device.
+
+When a device is released for another participant, or activated by another account, it forgets its smartphones. Choosing **Wifi opnieuw** in the same home keeps them.
 
 ## Registering smartphones before handing out a device
 

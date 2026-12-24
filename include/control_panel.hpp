@@ -10,6 +10,9 @@ namespace ControlPanel
 {
     extern Menu menuState;
 
+    /** Whether somebody has the list of smartphones open. */
+    inline bool IsOpen() { return menuState != Menu::idle; }
+
     /**
      * Exit the onboarding screen.
      */

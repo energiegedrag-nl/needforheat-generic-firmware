@@ -1,16 +1,13 @@
 #pragma once
 #include <cstdint>
 
-#include <string>
-
-#include <esp_bt_defs.h>
-#include <presence_detection.hpp>
 #include <esp_gap_bt_api.h>
 
 namespace MACAddres
 {
-    std::string converter(uint8_t *str);
+    /** Register the smartphone that just paired (ESP_BT_GAP_AUTH_CMPL_EVT). */
     void addOnboardedSmartphone(esp_bt_gap_cb_param_t *param);
-    esp_err_t addOnboardedSmartphoneToNVS(std::string newMacAddress, std::string newBluetoothName);
-    esp_err_t deleteOnboardedSmartphoneFromNVS(uint8_t id);
+
+    /** Remove the smartphone at this place in ControlPanel::getSmartphones(). */
+    void deleteOnboardedSmartphone(uint8_t id);
 }
