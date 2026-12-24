@@ -41,7 +41,11 @@
 #define TASK_STACK_DEPTH 16384
 
 #define MAX_INSTALL_TRIES 10
+#ifdef CONFIG_NFH_OTA_CHECK_EVERY_ROUND // for a test
+#define CHECK_INTERVAL_S 0
+#else
 #define CHECK_INTERVAL_S (6 * 60 * 60) // GitHub allows 60 requests per hour per home
+#endif
 #define OTA_RECEIVE_TIMEOUT_MS 10000 // 10 seconds
 
 namespace OTAFirmwareUpdater
