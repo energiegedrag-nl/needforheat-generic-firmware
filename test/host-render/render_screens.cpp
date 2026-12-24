@@ -85,9 +85,9 @@ namespace
 						   "Houd de app open"); }},
 			{"05-activation-failed", [](ScreenLayout &l)
 			 { l.DrawMessage("Activeren lukt niet",
-							 {"Server niet bereikbaar. Nieuwe poging over 60 s.",
-							  "Opnieuw koppelen? Druk kort op de aan-knop en houd dan de knop bovenop 10 s ingedrukt."},
-							 "code 0  api.tst.needforheat.nl"); }},
+							 {"Server geeft een fout. Staat de module in de app?",
+							  "Opnieuw koppelen? Druk op aan en houd dan de knop bovenop 10 s vast."},
+							  "code 500, weer over 30 min"); }},
 			{"06-info-qr", [](ScreenLayout &l)
 			 { l.DrawQR("https://www.needforheat.nl/info/living-room-module", 10, "  Info? Scan!  "); }},
 			{"07-status-living-room", [](ScreenLayout &l)
