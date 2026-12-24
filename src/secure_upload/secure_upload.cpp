@@ -140,10 +140,10 @@ namespace SecureUpload
 		}
 
 		/**
-		 * Take the local time offset from an upload response (API: utc_offset_s, next_offset_change,
-		 * next_utc_offset_s), for the time on the screen. Older servers do not send it: nothing changes then.
+		 * Take what is for the screen from an upload response: the local time offset (API: utc_offset_s,
+		 * next_offset_change, next_utc_offset_s) and the room (room_name). Older servers do not send it: nothing changes then.
 		 */
-		void TakeDisplayOffset(const HTTPUtil::buffer_t &response)
+		void TakeScreenInfo(const HTTPUtil::buffer_t &response)
 		{
 			auto json = cJSON_Parse(response.c_str());
 			if (json == nullptr)
@@ -165,6 +165,9 @@ namespace SecureUpload
 				}
 				GenericESP32Firmware::SetDisplayOffset(s);
 			}
+			auto room = cJSON_GetStringValue(cJSON_GetObjectItem(json, "room_name")); // absent: an older server
+			if (room != nullptr)
+				GenericESP32Firmware::SetRoomName(room);
 			cJSON_Delete(json);
 		}
 
@@ -230,7 +233,7 @@ namespace SecureUpload
 			else
 			{
 				s_lastSuccessfulUpload = time(nullptr);
-				TakeDisplayOffset(dataReceive);
+				TakeScreenInfo(dataReceive);
 			}
 			return statusCode;
 		}

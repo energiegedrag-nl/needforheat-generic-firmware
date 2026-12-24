@@ -35,7 +35,7 @@ namespace
 		ScreenLayout::Status s;
 		s.date = "18 nov";
 		s.badge = "TEST";
-		s.device = "P1";
+		s.device = "";
 		s.bigLabel = label;
 		s.bigValue = value;
 		s.bigUnit = unit;
@@ -86,7 +86,7 @@ namespace
 			{"05-activation-failed", [](ScreenLayout &l)
 			 { l.DrawMessage("Activeren lukt niet",
 							 {"Server niet bereikbaar. Nieuwe poging over 60 s.",
-							  "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
+							  "Opnieuw koppelen? Druk kort op de aan-knop en houd dan de knop bovenop 10 s ingedrukt."},
 							 "code 0  api.tst.needforheat.nl"); }},
 			{"06-info-qr", [](ScreenLayout &l)
 			 { l.DrawQR("https://www.needforheat.nl/info/living-room-module", 10, "  Info? Scan!  "); }},
@@ -95,7 +95,7 @@ namespace
 				 ScreenLayout::Status s;
 				 s.date = "18 nov";
 				 s.badge = "TEST";
-				 s.device = "WK";
+				 s.device = "Slaapkamer 2";
 				 s.battery = 5; // on USB power
 				 s.bigLabel = "CO₂";
 				 s.bigValue = "612";

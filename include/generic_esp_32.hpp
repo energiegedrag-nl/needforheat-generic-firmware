@@ -153,6 +153,9 @@ namespace GenericESP32Firmware
      */
     void SetDisplayOffset(const LocalTime::ServerOffset &offset);
 
+    /** The room the device is in, from the server, for the overview; empty: none. Stored in NVS when it changes. */
+    void SetRoomName(const std::string &room);
+
 #ifdef M5STACK_COREINK
     /**
      * Show the overview screen on the e-ink display (see Screen::Status), e.g. after each measurement.

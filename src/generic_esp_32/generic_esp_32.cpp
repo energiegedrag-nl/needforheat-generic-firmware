@@ -140,6 +140,7 @@ namespace GenericESP32Firmware
     {
         static std::string s_deviceTypeName;
         static std::string s_shortName; // for people, e.g. "Woonkamer"; empty: none set
+        constexpr const char *NVS_KEY_ROOM = "room";
 
 #ifdef M5STACK_COREINK
         // Pre-provisioning action (SetPreProvisioningAction).
@@ -405,6 +406,7 @@ namespace GenericESP32Firmware
                 DeviceMenu::Open();
                 return;
             }
+            Buzzer::Buzz(200); // heard before the LED (inside the case) is seen; as "Wifi opnieuw" in the menu
             ResetWireless();
         }
 #endif // M5STACK_COREINK
@@ -699,6 +701,14 @@ namespace GenericESP32Firmware
         {
             auto err = NVS::Set(NVS_NAMESPACE, "info_url", infoURL);
             Error::CheckAppendName(err, TAG, "An error occured when setting info URL");
+        }
+
+        /** The room the device is in, for the overview ("Slaapkamer 2"); chosen in the app, empty: none. */
+        std::string GetRoomName()
+        {
+            std::string room;
+            NVS::Get(NVS_NAMESPACE, NVS_KEY_ROOM, room);
+            return room;
         }
 
         /**
@@ -1414,6 +1424,9 @@ namespace GenericESP32Firmware
             auto infoURL = cJSON_GetStringValue(cJSON_GetObjectItem(json, "info_url"));
             if (infoURL != nullptr && GetInfoURL() != infoURL)
                 SetInfoURL(infoURL);
+            auto room = cJSON_GetStringValue(cJSON_GetObjectItem(json, "room_name")); // older servers leave it out
+            if (room != nullptr)
+                SetRoomName(room);
             cJSON_Delete(json);
         }
 #endif // M5STACK_COREINK
@@ -1461,8 +1474,16 @@ namespace GenericESP32Firmware
             Screen::Instance().DisplayMessage("Activeren lukt niet",
                                     {reason,
                                      "Nieuwe poging over " + std::to_string(delay_s / 60) + " min.",
-                                     "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
+                                     "Opnieuw koppelen? Druk kort op de aan-knop en houd dan de knop bovenop 10 s ingedrukt."},
                                     footer);
+#endif // M5STACK_COREINK
+
+#ifdef M5STACK_COREINK
+            // The button on top only works while the module is awake: after a start by hand, stay so long enough.
+            const bool timerWake = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                                   esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+            if (!rtc_woken_by_alarm() && !timerWake)
+                vTaskDelay(Delay::Seconds(30));
 #endif // M5STACK_COREINK
 
             // Radio off while waiting; on battery the CoreInk switches off and its RTC wakes it up.
@@ -1737,6 +1758,7 @@ namespace GenericESP32Firmware
         // Remove key so we do post provisioning steps.
         NVS::Erase(NVS_NAMESPACE, "ppDone");
         NVS::Erase(NVS_NAMESPACE, "act_fail");
+        NVS::Erase(NVS_NAMESPACE, NVS_KEY_ROOM); // perhaps another home
 
         esp_wifi_restore();
         esp_restart();
@@ -2341,6 +2363,7 @@ namespace GenericESP32Firmware
             }
         }
 
+        status.device = GetRoomName(); // not in the saved overview: it may change between measurements
         if (status.badge.empty())
             status.badge = ServerBadge().substr(0, 1); // "T": next to date and time the whole word does not fit
         if (status.date.empty() && synchronised)
@@ -2390,6 +2413,12 @@ namespace GenericESP32Firmware
     }
     } // namespace
 #endif // M5STACK_COREINK
+
+    void SetRoomName(const std::string &room)
+    {
+        if (GetRoomName() != room) // written only when it changes
+            NVS::Set(NVS_NAMESPACE, NVS_KEY_ROOM, room);
+    }
 
     void SetDisplayOffset(const LocalTime::ServerOffset &offset)
     {

@@ -48,7 +48,7 @@ public:
 		std::string date;										// e.g. "wo 18 nov" (not a clock: the screen does not refresh every minute); empty: not shown
 		bool wifiConnected = true;
 		std::string badge;										// e.g. "TEST" for a test server; empty: none
-		std::string device;										// not shown on the overview (since 18-11); kept for callers
+		std::string device;										// the room, e.g. "Slaapkamer 2", right of the main label; empty: none. Filled in by DisplayStatus
 		int battery = -1;										// header icon: 0..4 bars, 5 USB power, 6 BatteryBASE charging; -1 none
 		std::string bigLabel;									// e.g. "CO₂" (subscript digits allowed)
 		std::string bigValue;									// e.g. "612"
