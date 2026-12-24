@@ -87,7 +87,7 @@ namespace
 			 { l.DrawMessage("Activeren lukt niet",
 							 {"Server geeft een fout. Staat de module in de app?",
 							  "Opnieuw koppelen? Druk op aan en houd dan de knop bovenop 10 s vast."},
-							  "code 500, weer over 30 min"); }},
+							  "Over 30 min (500)"); }},
 			{"06-info-qr", [](ScreenLayout &l)
 			 { l.DrawQR("https://www.needforheat.nl/info/living-room-module", 10, "  Info? Scan!  "); }},
 			{"07-status-living-room", [](ScreenLayout &l)

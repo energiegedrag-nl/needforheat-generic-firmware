@@ -1473,7 +1473,7 @@ namespace GenericESP32Firmware
                                                    : "Server geeft een fout. Staat de module in de app?";
             Screen::Instance().DisplayMessage("Activeren lukt niet",
                                     {reason, "Opnieuw koppelen? Druk op aan en houd dan de knop bovenop 10 s vast."},
-                                    "code " + std::to_string(status) + ", weer over " + std::to_string(delay_s / 60) + " min");
+                                    "Over " + std::to_string(delay_s / 60) + " min (" + std::to_string(status) + ")"); // next attempt (status)
 #endif // M5STACK_COREINK
 
 #ifdef M5STACK_COREINK
