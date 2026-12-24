@@ -120,7 +120,7 @@ namespace SecureUpload
 		 */
 		bool AlwaysKeep(const std::string &property)
 		{
-			for (const char *name : {"booted_fw", "new_fw", "prev_round_stage", "power_off_failures", "rtc_status2",
+			for (const char *name : {"booted_fw", "new_fw", "prev_round_stage", "prev_reset_reason", "power_off_failures", "rtc_status2",
 									 "rtc_int", "rtc_alarm_in__s", "measurement_interval__s", "upload_interval__s",
 									 "upload_offset__s"})
 				if (property == name)
