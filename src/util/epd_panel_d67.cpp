@@ -70,7 +70,7 @@ void EpdPanelD67::WriteImage(uint8_t command, const uint8_t *image)
 	_bus->writeData(0, 16);
 
 	_bus->writeCommand(command, 8);
-	const size_t size = _get_buffer_length();
+	const size_t size = ImageSize();
 	for (size_t i = 0; i < size; i++)
 		_bus->writeData(image != nullptr ? image[i] : static_cast<uint8_t>(~_buf[i]), 8);
 }
@@ -97,7 +97,7 @@ void EpdPanelD67::display(uint_fast16_t x, uint_fast16_t y, uint_fast16_t w, uin
 	_bus->wait();
 	ESP_LOGD(TAG, "%s refresh, previous image %s", fast ? "Fast" : "Full", m_previousKnown ? "known" : "not known");
 
-	const size_t size = _get_buffer_length();
+	const size_t size = ImageSize();
 	if (!m_previous)
 		m_previous.reset(new (std::nothrow) uint8_t[size]);
 	m_previousKnown = m_previous != nullptr;

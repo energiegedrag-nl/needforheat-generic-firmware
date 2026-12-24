@@ -26,6 +26,7 @@ public:
 	void display(uint_fast16_t x, uint_fast16_t y, uint_fast16_t w, uint_fast16_t h) override;
 
 private:
+	size_t ImageSize() const { return ((_cfg.panel_width + 7) >> 3) * _cfg.panel_height; }
 	/** Write the whole image to one of the two memories; a null pointer writes the inverse of the new image. */
 	void WriteImage(uint8_t command, const uint8_t *image);
 
