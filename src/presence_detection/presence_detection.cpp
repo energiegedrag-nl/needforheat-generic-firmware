@@ -1,5 +1,6 @@
 #include "presence_detection.hpp"
 #include "control_panel.hpp"
+#include <phone_sync.hpp>
 
 #include <cstdlib>
 #include <vector>
@@ -272,6 +273,7 @@ namespace PresenceDetection
 		if (options.EnableBluetooth)
 		{
 			ESP_LOGD(TAG, "Enabling Bluetooth");
+			PhoneSync::Cancel(); // uses Wi-Fi without power save, which Bluetooth does not go with
 
 			xEventGroupClearBits(s_events, EVENT_BT_DISABLED);
 			xEventGroupSetBits(s_events, EVENT_BT_ENABLED);
@@ -589,7 +591,10 @@ namespace PresenceDetection
 
 	std::string getDevName()
 	{
-		constexpr const char *ONBOARDING_PAIR_NAME = "NeedForHeat_OK"; // change also in screen.cpp
-		return ONBOARDING_PAIR_NAME;
+		// The room that the participant chose in the app: a phone then tells the devices of a home apart, also in its
+		// list of known Bluetooth devices. The same name is on the screen while a smartphone is being registered.
+		std::string room;
+		NVS::Get(NVS_NAMESPACE, "room", room); // GenericESP32Firmware::SetRoomName
+		return PhoneList::PairingName(room);
 	}
 } // namespace PresenceDetection

@@ -56,6 +56,7 @@
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
 #include <control_panel.hpp>
+#include <phone_sync.hpp>
 #include <presence_detection.hpp> // LastOccupancy: the person tile
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 #if defined(CONFIG_NFH_PRESENCE_DETECTION) || defined(M5STACK_COREINK)
@@ -1395,6 +1396,13 @@ namespace GenericESP32Firmware
             auto infoURL = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(json, "device_type"), "info_url"));
             if (infoURL != nullptr)
                 SetInfoURL(infoURL);
+
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+            // Now, before a smartphone is registered: in another household the previous smartphones are forgotten here.
+            auto homeKey = cJSON_GetStringValue(cJSON_GetObjectItem(json, "home_key")); // older servers leave it out
+            if (homeKey != nullptr)
+                PhoneSync::SetHomeKey(homeKey);
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 
             cJSON_Delete(json);
         }
