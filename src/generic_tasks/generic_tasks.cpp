@@ -61,8 +61,12 @@ namespace GenericTasks
 #endif
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
-		PhoneSync::Meet(); // last: the screen is up to date while this waits
+		PhoneSync::Meet(); // after the screen: that is up to date while this waits
 #endif // CONFIG_NFH_PRESENCE_DETECTION
+
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+		OTAFirmwareUpdater::CheckIfDue(); // last: it may restart the device
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 	}
 
 	void HeartbeatTask(void *taskInfo)
@@ -163,15 +167,6 @@ namespace GenericTasks
 #endif // CONFIG_NFH_STRESS_TEST
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 
-#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
-		// Add the firmware updater task to the scheduler.
-		Scheduler::AddTask(OTAFirmwareUpdater::OTAFirmwareUpdaterTask,
-						   "OTA Firmware update task",
-						   16384,
-						   nullptr,
-						   1,
-						   Scheduler::Interval::HOURS_48);
-#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 	   // Add tasks to the scheduler. Add the UploadTask as the last task.
 		Scheduler::AddTask(HeartbeatTask,
 						   "Heartbeat task",

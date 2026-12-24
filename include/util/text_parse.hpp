@@ -112,4 +112,32 @@ namespace TextParse
 		}
 		return false;
 	}
+
+	/**
+	 * Compares the part of two versions after "major.minor.patch" as semver does: below 0 when a comes before b, 0 when
+	 * equal, above 0 when a comes after b. None comes after any ("" is the release, "rc.9" is before it); dot-separated
+	 * parts, numbers by value ("rc.9" before "rc.10") and before text.
+	 */
+	inline int ComparePreRelease(const std::string &a, const std::string &b)
+	{
+		if (a.empty() || b.empty())
+			return static_cast<int>(a.empty()) - static_cast<int>(b.empty());
+		size_t i = 0, j = 0;
+		while (i <= a.size() && j <= b.size())
+		{
+			const std::string partA = a.substr(i, a.find('.', i) - i);
+			const std::string partB = b.substr(j, b.find('.', j) - j);
+			const bool numberA = !partA.empty() && partA.find_first_not_of("0123456789") == std::string::npos;
+			const bool numberB = !partB.empty() && partB.find_first_not_of("0123456789") == std::string::npos;
+			if (numberA != numberB)
+				return numberA ? -1 : 1;
+			if (numberA && partA.size() != partB.size()) // no leading zeros in semver: longer is higher
+				return partA.size() < partB.size() ? -1 : 1;
+			if (const int order = partA.compare(partB); order != 0)
+				return order < 0 ? -1 : 1;
+			i += partA.size() + 1;
+			j += partB.size() + 1;
+		}
+		return static_cast<int>(i <= a.size()) - static_cast<int>(j <= b.size()); // more parts: later
+	}
 } // namespace TextParse

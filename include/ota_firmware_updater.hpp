@@ -29,6 +29,12 @@ namespace OTAFirmwareUpdater
     void OTAFirmwareUpdaterTask(void *pvParams);
 
     /**
+     * Check for a new version and install it, at most once per 6 hours and only with power from outside. Waits until
+     * that is done; call it at the end of a round, while Wi-Fi is on.
+     */
+    void CheckIfDue();
+
+    /**
      * Check for new firmware versions and install if found.
      */
     void Check();

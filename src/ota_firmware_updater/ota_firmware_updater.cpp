@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <util/text_parse.hpp>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <utility>
 
 #include <util/http_util.hpp>
@@ -20,12 +22,17 @@
 
 #include <esp_log.h>
 #include <esp_http_client.h>
+#include <esp_wifi.h>
+#include <generic_esp_32.hpp>
 #include <esp_ota_ops.h>
 #include <esp_app_desc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 
-#define UPDATE_CHECK_URL "https://api.github.com/repos/%s/%s/releases/latest"
+#define UPDATE_CHECK_URL "https://api.github.com/repos/%s/%s/releases"
+#define LATEST_RELEASE "/latest"               // pre-releases are not in it
+#define LATEST_WITH_PRERELEASES "?per_page=1" // drafts are not in it
 #define UPDATE_DOWNLOAD_URL "https://github.com/%s/%s/releases/download/%s/%s"
 
 // Set the user-agent to the repository, so GitHub can reach out if necessary.
@@ -34,6 +41,7 @@
 #define TASK_STACK_DEPTH 16384
 
 #define MAX_INSTALL_TRIES 10
+#define CHECK_INTERVAL_S (6 * 60 * 60) // GitHub allows 60 requests per hour per home
 #define OTA_RECEIVE_TIMEOUT_MS 10000 // 10 seconds
 
 namespace OTAFirmwareUpdater
@@ -42,6 +50,7 @@ namespace OTAFirmwareUpdater
     {
         const char *TAG = "OTA Firmware Updater";
 
+        SemaphoreHandle_t s_checked = xSemaphoreCreateBinary();
         std::string updateCheckURL("");
         std::string updateDownloadURL("");
 
@@ -51,8 +60,18 @@ namespace OTAFirmwareUpdater
         {
             ESP_LOGI(TAG, "Checking for available updates.");
 
+            // A device on a pre-release follows the pre-releases, a device on a release only the releases. A build
+            // without a version tag (a test build) stays what it is.
+            SemanticVersion currentVersion(esp_app_get_description()->version);
+            if (updateCheckURL.empty() || !currentVersion.IsValid())
+            {
+                ESP_LOGI(TAG, "No updates for this build.");
+                return std::make_pair(false, "");
+            }
+            const std::string url = updateCheckURL + (currentVersion.IsPreRelease() ? LATEST_WITH_PRERELEASES : LATEST_RELEASE);
+
             esp_http_client_config_t config{};
-            config.url = updateCheckURL.c_str();
+            config.url = url.c_str();
             UseTrustedRoots(&config, github_root_pem_start);
             config.transport_type = HTTP_TRANSPORT_OVER_SSL;
             config.is_async = false;
@@ -70,7 +89,7 @@ namespace OTAFirmwareUpdater
 
                 if (statusCode == 404)
                 {
-                    ESP_LOGE(TAG, "Status code was 404. This can mean there were no releases found, or there was another error. Pre-releases can not be found.");
+                    ESP_LOGE(TAG, "Status code was 404. This can mean there were no releases found, or there was another error.");
                 }
 
                 return std::make_pair(false, "");
@@ -89,9 +108,6 @@ namespace OTAFirmwareUpdater
 
             ESP_LOGI(TAG, "Latest release on GitHub: %s", tagName.c_str());
 
-            auto currentDescription = esp_app_get_description();
-
-            SemanticVersion currentVersion(currentDescription->version);
             SemanticVersion foundVersion(tagName);
 
             if (foundVersion > currentVersion)
@@ -111,8 +127,8 @@ namespace OTAFirmwareUpdater
             UseTrustedRoots(&config, github_root_pem_start);
             config.timeout_ms = OTA_RECEIVE_TIMEOUT_MS;
             config.transport_type = HTTP_TRANSPORT_OVER_SSL;
-            config.buffer_size = 2048;
-            config.buffer_size_tx = 1024;
+            config.buffer_size = 4096;
+            config.buffer_size_tx = 4096; // GitHub redirects to a signed URL of about 1 KB
             config.is_async = false;
 
             esp_https_ota_config_t otaConfig{};
@@ -140,6 +156,7 @@ namespace OTAFirmwareUpdater
         if (status != pdPASS)
         {
             ESP_LOGE(TAG, "The OTA Firmware Updater Task failed to start with error code: %d", status);
+            xSemaphoreGive(s_checked);
         }
     }
 
@@ -150,6 +167,28 @@ namespace OTAFirmwareUpdater
         Measurements::Measurement::AddFormatter("new_fw", "%s");
 
         Check();
+        xSemaphoreGive(s_checked);
+        vTaskDelete(nullptr);
+    }
+
+    void CheckIfDue()
+    {
+        // Only with power from outside: a download on battery costs as much as a day of measuring, and a half-empty
+        // battery could stop it halfway.
+        wifi_ap_record_t router = {};
+        if (updateCheckURL.empty() || !GenericESP32Firmware::HasExternalPower() || esp_wifi_sta_get_ap_info(&router) != ESP_OK)
+            return;
+        const int64_t now = time(nullptr);
+        std::string stored;
+        NVS::Get("nfh_storage", "ota_checked", stored);
+        const int64_t last = std::strtoll(stored.c_str(), nullptr, 10);
+        if (now >= last && now - last < CHECK_INTERVAL_S)
+            return;
+        // Before the check: a firmware that fails and rolls back must not try again at every start.
+        if (NVS::Set("nfh_storage", "ota_checked", std::to_string(now)) != ESP_OK)
+            return;
+        Start(); // TLS needs a larger stack than the upload task has
+        xSemaphoreTake(s_checked, portMAX_DELAY); // the round has a time limit (Scheduler)
     }
 
     void Check()
@@ -237,9 +276,15 @@ namespace OTAFirmwareUpdater
 
             if (storedNew > currentVersion) // Installation of newer version was attempted, but failed.
             {
-                ESP_LOGW(TAG, "It looks like a previously attempted update installation failed.");
-                LogFirmwareToBackend("booted_fw", currentVersionString);
-                NVS::Erase("nfh_storage", "new_fw");
+                // Once per version: this runs at every start. new_fw stays, so the count of the tries does too.
+                std::string failed;
+                NVS::Get("nfh_storage", "ota_failed", failed);
+                if (failed != storedNewFirmware)
+                {
+                    ESP_LOGW(TAG, "It looks like a previously attempted update installation failed.");
+                    LogFirmwareToBackend("booted_fw", currentVersionString);
+                    NVS::Set("nfh_storage", "ota_failed", storedNewFirmware);
+                }
             }
 
             return;
