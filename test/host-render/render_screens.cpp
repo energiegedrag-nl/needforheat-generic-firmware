@@ -149,6 +149,11 @@ namespace
 			{"10c-pairing-name-other", [](ScreenLayout &l)
 			 { l.DrawMenu({"TOEVOEGEN?", "Ga op je mobiel", "naar Bluetooth", "en koppel met:",
 						   PhoneList::PairingName("Andere ruimte 2"), "terug"}, 5); }},
+			// Subscript digits in a menu row, highlighted or not, and in a message.
+			{"10d-menu-subscript", [](ScreenLayout &l)
+			 { l.DrawMenu({"Status", "CO₂-sensor: geen", "CO₂ kalibreren", "terug"}, 2); }},
+			{"10e-message-subscript", [](ScreenLayout &l)
+			 { l.DrawMessage("CO₂ kalibreren", {"Geen CO₂-sensor gevonden.", "Er is niets aangepast."}, ""); }},
 			// The device menu (DeviceMenu, 21-11): main menu, the Status and Batterij pages, a confirmation.
 			{"30-device-menu", [](ScreenLayout &l)
 			 {

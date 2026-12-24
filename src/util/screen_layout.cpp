@@ -241,7 +241,7 @@ int ScreenLayout::WrapText(const std::string &text, int x, int y, int maxWidth, 
 		size_t space = text.find(' ', pos);
 		std::string word = text.substr(pos, space == std::string::npos ? std::string::npos : space - pos);
 		std::string candidate = line.empty() ? word : line + " " + word;
-		if (!line.empty() && m_canvas.textWidth(candidate.c_str()) > maxWidth)
+		if (!line.empty() && LabelWidth(candidate) > maxWidth)
 		{
 			lines.push_back(line);
 			line = word;
@@ -261,7 +261,7 @@ int ScreenLayout::WrapText(const std::string &text, int x, int y, int maxWidth, 
 	for (size_t i = 0; i < lines.size() && y <= maxY; i++)
 	{
 		bool lastThatFits = y + lineHeight > maxY && i + 1 < lines.size();
-		m_canvas.drawString(Fit(lastThatFits ? lines[i] + " ..." : lines[i], maxWidth).c_str(), x, y);
+		DrawLabel(lastThatFits ? lines[i] + " ..." : lines[i], x, y, maxWidth); // subscript digits: the font lacks them
 		y += lineHeight;
 	}
 	return y;
@@ -766,7 +766,7 @@ std::string ScreenLayout::DrawMenu(const std::vector<std::string> &lines, int hi
 		m_canvas.setTextColor(fg);
 		m_canvas.setTextDatum(textdatum_t::baseline_left);
 		std::string label = (highlighted ? "> " : "") + lines[i];
-		m_canvas.drawString(Fit(label, W - 2 * MARGIN).c_str(), MARGIN, y + (rowH + TEXT_CAP) / 2);
+		DrawLabel(label, MARGIN, y + (rowH + TEXT_CAP) / 2, W - 2 * MARGIN); // subscript digits: the font lacks them
 		m_canvas.drawFastHLine(0, y + rowH - 1, W, BLACK);
 		y += rowH;
 	}
