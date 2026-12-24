@@ -92,7 +92,14 @@ namespace GenericESP32Firmware
     bool UploadDeferred();
 
     /**
-     * Run condition of the upload task (Scheduler::SetRunCondition). On mains every round. On battery at the clock
+     * Queue measurement_interval__s, upload_interval__s and upload_offset__s when they differ from the last report: at the
+     * first start, and when the upload interval changes because power from outside comes or goes. Called before an upload.
+     */
+    void ReportIntervals();
+
+    /**
+     * Run condition of the upload task (Scheduler::SetRunCondition). With power from outside every round, or at the
+     * clock times of NFH_POWER_UPLOAD_INTERVAL_S. On battery at the clock
      * times of the upload schedule (UploadPolicy), plus: a start by hand, a firmware version the server has not heard
      * of, a buffer half full; after a failed upload a retry after 1, 2, 4, 8 ... rounds, at most up to the next upload
      * moment.
@@ -120,10 +127,10 @@ namespace GenericESP32Firmware
     /** Failed upload attempts since the last successful one (kept in NVS). */
     uint32_t UploadFailuresInARow();
 
-    /** The upload interval on battery (TODO #batch), checked against the measurement interval. */
+    /** The upload interval of the schedule, for battery or for power from outside as it is now (TODO #batch), checked against the measurement interval. */
     int64_t ScheduledUploadInterval_s();
 
-    /** When the next upload is planned on battery (0: every round, or the clock is not known), for the screen. */
+    /** When the next upload is planned (0: every round, or the clock is not known), for the screen. */
     time_t NextUploadMoment();
 
     /**

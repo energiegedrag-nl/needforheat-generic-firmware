@@ -48,6 +48,9 @@ namespace GenericTasks
 		if (GenericESP32Firmware::UploadDeferred())
 			GenericESP32Firmware::RequestWifiAttempt();
 
+		// Here, after the other tasks: they find out whether there is power from outside (a smart meter that charges).
+		GenericESP32Firmware::ReportIntervals();
+
 		secureUploadQueue.Upload();
 		RoundTrace::Mark(RoundTrace::Uploaded);
 

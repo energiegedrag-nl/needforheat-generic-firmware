@@ -39,7 +39,7 @@ Besides the measurements of the device firmware, the library uploads:
 | `clock_skew__s` | s | `%.3f` | | in the round after an NTP sync: how far it corrected the clock (positive: the clock was behind); a CoreInk on battery syncs at the first upload round after 23 hours, from its RTC with a resolution of 1 s |
 | `booted_fw` | version | `%s` | | at the first start of a new firmware version (USB flash or OTA update) |
 | `new_fw` | version | `%s` | | with OTA updates: a new version was downloaded |
-| `measurement_interval__s`, `upload_interval__s`, `upload_offset__s` | s | `%d` | | at the first start and when they change: what to expect from this device |
+| `measurement_interval__s`, `upload_interval__s`, `upload_offset__s` | s | `%d` | | at the first start and when they change (such as USB power that comes or goes): what to expect from this device |
 | `prev_round_stage`, `power_off_failures`, `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` | | `%d` | | CoreInk, only when something went wrong: diagnostics of the previous round and the power-off |
 
 Every measurement has its own timestamp (Unix time), normally the start of its round.
