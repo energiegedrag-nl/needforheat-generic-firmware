@@ -616,6 +616,15 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 	m_canvas.setFont(m_fonts.text);
 	m_canvas.setTextDatum(textdatum_t::baseline_left);
 	DrawLabelOrIcon(status.bigLabel, MARGIN, STATUS_LABEL_BASE, HEADER_H + 4, W - 2 * MARGIN);
+	if (!status.device.empty())
+	{
+		// The room, right on the same line. An icon as label ("icon:power") is narrower than this estimate.
+		const bool icon = status.bigLabel.rfind("icon:", 0) == 0;
+		const int left = MARGIN + (icon ? W / 4 : LabelWidth(status.bigLabel)) + 2 * MARGIN;
+		m_canvas.setTextDatum(textdatum_t::baseline_right);
+		m_canvas.drawString(Fit(status.device, W - MARGIN - left).c_str(), W - MARGIN, STATUS_LABEL_BASE);
+		m_canvas.setTextDatum(textdatum_t::baseline_left);
+	}
 	// Value and unit share the baseline; the unit is smaller and right after the value. The value font gets smaller
 	// only when value and unit do not fit.
 	constexpr int UNIT_GAP = 5;
