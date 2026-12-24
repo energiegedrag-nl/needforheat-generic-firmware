@@ -1,5 +1,7 @@
 #include <generic_tasks.hpp>
 
+#include <esp_system.h>
+
 #include <scheduler.hpp>
 #include <measurements.hpp>
 #include <secure_upload.hpp>
@@ -96,6 +98,12 @@ namespace GenericTasks
 			Measurements::Measurement::AddFormatter("prev_round_stage", "%d");
 			Measurements::Measurement previous("prev_round_stage", static_cast<int>(RoundTrace::Previous()));
 			secureUploadQueue.AddMeasurement(previous);
+
+			// Why: the reset that ended it, as esp_reset_reason_t, e.g. 4 = crash, 5 to 7 = watchdog, 9 = brownout.
+			// 1 = power-on: the power was gone for a moment (or switched on by hand); a deep voltage dip counts as this too.
+			Measurements::Measurement::AddFormatter("prev_reset_reason", "%d");
+			Measurements::Measurement reason("prev_reset_reason", static_cast<int>(esp_reset_reason()));
+			secureUploadQueue.AddMeasurement(reason);
 		}
 
 #ifdef M5STACK_COREINK
