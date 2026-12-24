@@ -19,7 +19,9 @@
 #include <freertos/task.h>
 
 #include <control_panel.hpp>
+#include <generic_esp_32.hpp>
 #include <presence_detection.hpp>
+#include <scheduler.hpp>
 #include <util/nvs.hpp>
 #include <util/strings.hpp>
 #include <util/text_parse.hpp>
@@ -32,7 +34,6 @@ namespace PhoneSync
 		constexpr const char *NVS_NAMESPACE = "nfh_storage";
 		constexpr const char *NVS_KEY_LIST = "phone_list";
 		constexpr const char *NVS_KEY_HOME_KEY = "home_key";
-		constexpr const char *NVS_KEY_PEER_SEEN = "peer_seen";
 
 		constexpr size_t KEY_SIZE = 32;
 		// A message: magic and version, ID of the secret, nonce, then encrypted: digest, number of entries, entries.
@@ -48,10 +49,8 @@ namespace PhoneSync
 		constexpr uint32_t CALL_EVERY_MS = 300;
 		constexpr uint32_t LIST_EVERY_MS = 700;
 		constexpr int MAX_LISTS = 8; // per session: enough to agree, and no endless exchange
-		// How long to go on after the upload: devices reach their upload some seconds apart. Shorter while no other
-		// device was ever heard, which is most households.
-		constexpr uint32_t TAIL_MS = 5000;
-		constexpr uint32_t TAIL_ALONE_MS = 2000;
+		constexpr uint32_t TAIL_MS = 1500; // after the upload; Meet() is for the devices that upload at another moment
+		constexpr uint32_t MEET_MS = PhoneList::MEET_FOR_S * 1000;
 		// Both agree: stop early, but only after the other device had time to hear this one too.
 		constexpr uint32_t AGREED_MS = 1500;
 
@@ -69,7 +68,8 @@ namespace PhoneSync
 		std::atomic<bool> s_running{false};
 		std::atomic<bool> s_cancel{false};
 		std::atomic<bool> s_radioUsed{false}; // from Begin() until the task has given the radio back
-		std::atomic<uint32_t> s_stopAt{0}; // in ms, 0: the upload still runs
+		std::atomic<uint32_t> s_stopFrom{0}; // in ms, 0: the upload still runs
+		std::atomic<uint32_t> s_tail{TAIL_MS}; // how long to go on from then
 		QueueHandle_t s_received = nullptr;
 		SemaphoreHandle_t s_done = nullptr;
 
@@ -154,7 +154,6 @@ namespace PhoneSync
 			NVS::Erase(NVS_NAMESPACE, NVS_ONBOARDED_MAC_ADDRESSES_KEY);
 			NVS::Erase(NVS_NAMESPACE, NVS_ONBOARDED_BT_NAMES_KEY);
 			NVS::Erase(NVS_NAMESPACE, NVS_KEY_LIST);
-			NVS::Erase(NVS_NAMESPACE, NVS_KEY_PEER_SEEN);
 			NVS::Erase(NVS_NAMESPACE, "occ_shown"); // PresenceDetection::LastOccupancy
 		}
 
@@ -317,22 +316,15 @@ namespace PhoneSync
 				ESP_LOGE(TAG, "Could not prepare the encryption.");
 				return;
 			}
-			uint32_t peerSeen = 0;
-			NVS::Get(NVS_NAMESPACE, NVS_KEY_PEER_SEEN, peerSeen);
-
 			uint32_t lastCall = 0, lastList = 0, agreedAt = 0;
 			bool called = false, listSent = false, sendList = false, heardAny = false, agreed = false;
 			int lists = 0;
 			while (!s_cancel)
 			{
 				const uint32_t now = NowMs();
-				const uint32_t stopAt = s_stopAt;
-				if (stopAt != 0)
-				{
-					const uint32_t tail = peerSeen != 0 || heardAny ? TAIL_MS : TAIL_ALONE_MS;
-					if (now - stopAt >= tail || (agreed && now - agreedAt >= AGREED_MS))
-						break;
-				}
+				const uint32_t stopFrom = s_stopFrom;
+				if (stopFrom != 0 && (now - stopFrom >= s_tail || (agreed && now - agreedAt >= AGREED_MS)))
+					break;
 				if (!called || now - lastCall >= CALL_EVERY_MS)
 				{
 					session.Call();
@@ -364,8 +356,6 @@ namespace PhoneSync
 			ESP_LOGI(TAG, "%s", !heardAny ? "No other device of this household heard."
 								: agreed  ? "Same smartphones as the other device."
 										  : "Other device heard, lists not the same yet.");
-			if (heardAny && peerSeen == 0 && !s_cancel)
-				NVS::Set(NVS_NAMESPACE, NVS_KEY_PEER_SEEN, static_cast<uint32_t>(1));
 		}
 
 		void SyncTask(void *)
@@ -466,7 +456,8 @@ namespace PhoneSync
 			return;
 		xQueueReset(s_received);
 		s_cancel = false;
-		s_stopAt = 0;
+		s_stopFrom = 0;
+		s_tail = TAIL_MS;
 		s_running = true;
 		s_radioUsed = true;
 		if (xTaskCreate(SyncTask, "PhoneSync", 6144, nullptr, 2, nullptr) != pdPASS)
@@ -490,8 +481,32 @@ namespace PhoneSync
 			Begin(); // the first upload just brought the secret
 		if (!s_running)
 			return;
-		s_stopAt = std::max<uint32_t>(NowMs(), 1);
+		s_stopFrom = std::max<uint32_t>(NowMs(), 1);
 		xSemaphoreTake(s_done, portMAX_DELAY);
 		s_running = false;
+	}
+
+	void Meet()
+	{
+		wifi_ap_record_t router = {};
+		if (s_running || esp_wifi_sta_get_ap_info(&router) != ESP_OK)
+			return; // no upload in this round: Wi-Fi is off
+		const int64_t wait_s = PhoneList::SecondsUntilMeeting(time(nullptr), Scheduler::ShortestInterval(),
+															  GenericESP32Firmware::HasExternalPower());
+		if (wait_s < 0)
+			return;
+		{
+			std::lock_guard<std::mutex> lock(s_mutex);
+			std::string hex;
+			if (s_forgotten || NVS::Get(NVS_NAMESPACE, NVS_KEY_HOME_KEY, hex) != ESP_OK || hex.empty())
+				return;
+		}
+		ESP_LOGI(TAG, "Meeting the other devices in %d s.", static_cast<int>(wait_s));
+		vTaskDelay(pdMS_TO_TICKS(wait_s * 1000)); // Wi-Fi in power save meanwhile
+		Begin();
+		if (!s_running)
+			return;
+		s_tail = MEET_MS;
+		Finish();
 	}
 } // namespace PhoneSync

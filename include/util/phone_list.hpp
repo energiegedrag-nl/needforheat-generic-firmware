@@ -269,6 +269,28 @@ namespace PhoneList
 	}
 
 	/**
+	 * Devices meet at a fixed time after the start of a measurement round, on the clock they all have: one with a CO2
+	 * sensor finishes its upload some 12 s after one without, so right after their own uploads they would keep missing
+	 * each other. With power from outside in every round. On battery waiting costs energy, so only in one upload round
+	 * per 12 hours: the uploads are 3 hours apart, so one of them falls in the first 3 of every 12 hours (UTC).
+	 */
+	constexpr int64_t MEET_AT_S = 30;
+	constexpr int64_t MEET_FOR_S = 5;
+
+	/** Seconds from now until the devices meet in this round; -1: not in this round, or it is too late. */
+	inline int64_t SecondsUntilMeeting(int64_t now, int64_t roundInterval_s, bool onMains)
+	{
+		if (now <= 0 || roundInterval_s <= MEET_AT_S + MEET_FOR_S)
+			return -1;
+		const int64_t intoRound = now % roundInterval_s;
+		if (intoRound >= MEET_AT_S + MEET_FOR_S - 1)
+			return -1;
+		if (!onMains && (now / (3 * 60 * 60)) % 4 != 0)
+			return -1;
+		return intoRound < MEET_AT_S ? MEET_AT_S - intoRound : 0;
+	}
+
+	/**
 	 * The Bluetooth name of a device while a smartphone is being registered: "NFH Slaapkamer 2", as the participant
 	 * named the room in the app. It has to fit on one line of the screen, so "Andere ruimte" is shortened.
 	 */

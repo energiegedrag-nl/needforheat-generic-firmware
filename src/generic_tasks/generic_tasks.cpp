@@ -13,6 +13,7 @@
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
+#include <phone_sync.hpp>
 #include <presence_detection.hpp>
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 
@@ -58,6 +59,10 @@ namespace GenericTasks
 		// The overview was drawn at the measurement, before this upload ("7 niet verstuurd"): show the result.
 		GenericESP32Firmware::RefreshStatus();
 #endif
+
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+		PhoneSync::Meet(); // last: the screen is up to date while this waits
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 	}
 
 	void HeartbeatTask(void *taskInfo)
