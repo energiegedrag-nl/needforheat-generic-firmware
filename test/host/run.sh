@@ -22,3 +22,8 @@ $CXX test/host/battery_base_test.cpp -o "$OUT/battery_base_test"
 "$OUT/battery_base_test"
 $CXX test/host/epd_panel_id_test.cpp -o "$OUT/epd_panel_id_test"
 "$OUT/epd_panel_id_test"
+
+$CXX test/host/refresh_policy_test.cpp -o "$OUT/refresh_policy_test"
+"$OUT/refresh_policy_test"
+$CXX test/host/phone_list_test.cpp -o "$OUT/phone_list_test"
+"$OUT/phone_list_test"

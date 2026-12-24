@@ -3,6 +3,7 @@
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
+#include <util/epd_panel_d67.hpp>
 #include <util/epd_panel_id.hpp>
 
 /**
@@ -24,5 +25,5 @@ private:
 	lgfx::Bus_SPI m_bus;
 	// Only the one that is in the device allocates its frame buffer (in init).
 	lgfx::Panel_GDEW0154M09 m_panelM09;
-	lgfx::Panel_GDEW0154D67 m_panelD67;
+	EpdPanelD67 m_panelD67;
 };

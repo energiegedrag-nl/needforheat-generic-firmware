@@ -15,6 +15,9 @@
 
 #include <generic_esp_32.hpp>
 #include <persistent_store.hpp>
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+#include <phone_sync.hpp>
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 #include <scheduler.hpp>
 #include <util/http_util.hpp>
 #include <util/nvs.hpp>
@@ -140,10 +143,10 @@ namespace SecureUpload
 		}
 
 		/**
-		 * Take the local time offset from an upload response (API: utc_offset_s, next_offset_change,
-		 * next_utc_offset_s), for the time on the screen. Older servers do not send it: nothing changes then.
+		 * Take what is for the screen from an upload response: the local time offset (API: utc_offset_s,
+		 * next_offset_change, next_utc_offset_s) and the room (room_name). Older servers do not send it: nothing changes then.
 		 */
-		void TakeDisplayOffset(const HTTPUtil::buffer_t &response)
+		void TakeScreenInfo(const HTTPUtil::buffer_t &response)
 		{
 			auto json = cJSON_Parse(response.c_str());
 			if (json == nullptr)
@@ -165,6 +168,14 @@ namespace SecureUpload
 				}
 				GenericESP32Firmware::SetDisplayOffset(s);
 			}
+			auto room = cJSON_GetStringValue(cJSON_GetObjectItem(json, "room_name")); // absent: an older server
+			if (room != nullptr)
+				GenericESP32Firmware::SetRoomName(room);
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+			auto homeKey = cJSON_GetStringValue(cJSON_GetObjectItem(json, "home_key")); // absent: an older server
+			if (homeKey != nullptr)
+				PhoneSync::SetHomeKey(homeKey);
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 			cJSON_Delete(json);
 		}
 
@@ -176,6 +187,9 @@ namespace SecureUpload
 		[[noreturn]] void ForgetPairing()
 		{
 			ESP_LOGW(TAG, "Device released for another participant (410): forgetting pairing and buffered measurements.");
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+			PhoneSync::Forget(); // the smartphones of the previous household
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 			auto &store = PersistentStore::GetInstance();
 			if (store.Available())
 			{
@@ -230,7 +244,7 @@ namespace SecureUpload
 			else
 			{
 				s_lastSuccessfulUpload = time(nullptr);
-				TakeDisplayOffset(dataReceive);
+				TakeScreenInfo(dataReceive);
 			}
 			return statusCode;
 		}
@@ -320,6 +334,9 @@ namespace SecureUpload
 		}
 		UploadPersistent();
 		UploadMemory();
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+		PhoneSync::Exchange(); // not during the upload: that keeps the radio to itself
+#endif // CONFIG_NFH_PRESENCE_DETECTION
 		if (s_lastSuccessfulUpload != before && s_lastSuccessfulUpload > 0)
 			NVS::Set(NVS_NAMESPACE, NVS_KEY_LAST_UPLOAD, static_cast<uint32_t>(s_lastSuccessfulUpload));
 		// For the retry backoff on battery (TODO #batch): a failure waits 1, 2, 4, 8 ... rounds before the next try.

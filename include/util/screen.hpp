@@ -17,8 +17,9 @@
  *
  * Every screen is drawn in a 1-bit off-screen buffer (5 KB) and sent to the panel in one go: no half-drawn
  * screens or shifted text. A different screen gets a full refresh (no ghosting); small changes, such as the
- * menu cursor or new measurement values, get a fast partial refresh, with a full refresh after every
- * FAST_REFRESH_LIMIT fast ones. Layout: header bar, content, footer bar (design: "NeedForHeat e-ink GUI").
+ * menu cursor or new measurement values, get a fast partial refresh, with a full refresh now and then
+ * (util/refresh_policy.hpp; on the newer panel most refreshes are fast ones).
+ * Layout: header bar, content, footer bar (design: "NeedForHeat e-ink GUI").
  */
 class Screen
 {
@@ -97,7 +98,6 @@ public:
 	void PrepareForPowerOff();
 
 private:
-	static constexpr int FAST_REFRESH_LIMIT = 10;
 	static constexpr int MENU_IDLE_S = 120;
 
 	enum class Refresh
@@ -106,7 +106,7 @@ private:
 		Fast
 	};
 
-	void Push(const std::string &screenKey);
+	void Push(const std::string &screenKey, bool overview = false);
 
 	// Storage for Info QR.
 	static std::string s_infoURL;

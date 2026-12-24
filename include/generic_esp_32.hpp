@@ -91,6 +91,9 @@ namespace GenericESP32Firmware
      */
     bool UploadDeferred();
 
+    /** Whether there is power from outside (USB, or a device's own charger). */
+    bool HasExternalPower();
+
     /**
      * Queue measurement_interval__s, upload_interval__s and upload_offset__s when they differ from the last report: at the
      * first start, and when the upload interval changes because power from outside comes or goes. Called before an upload.
@@ -152,6 +155,9 @@ namespace GenericESP32Firmware
      * when it changed. Until the first one arrives, the built-in Dutch rule applies (LocalTime).
      */
     void SetDisplayOffset(const LocalTime::ServerOffset &offset);
+
+    /** The room the device is in, from the server, for the overview; empty: none. Stored in NVS when it changes. */
+    void SetRoomName(const std::string &room);
 
 #ifdef M5STACK_COREINK
     /**

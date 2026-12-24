@@ -1,6 +1,7 @@
 // Host renderer for the e-ink screens: draws every screen of include/util/screen_layout.hpp with sample data,
 // once per font set, and writes them as 1-bit PBM images (200x200), to check the layout before flashing.
 // Built and run in CI (.github/workflows/build.yml, job screen-renders) against LovyanGFX on Linux; see README.md.
+#include <util/phone_list.hpp>
 #include <util/screen_layout.hpp>
 
 #include <cstdio>
@@ -35,7 +36,7 @@ namespace
 		ScreenLayout::Status s;
 		s.date = "18 nov";
 		s.badge = "TEST";
-		s.device = "P1";
+		s.device = "";
 		s.bigLabel = label;
 		s.bigValue = value;
 		s.bigUnit = unit;
@@ -85,9 +86,9 @@ namespace
 						   "Houd de app open"); }},
 			{"05-activation-failed", [](ScreenLayout &l)
 			 { l.DrawMessage("Activeren lukt niet",
-							 {"Server niet bereikbaar. Nieuwe poging over 60 s.",
-							  "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
-							 "code 0  api.tst.needforheat.nl"); }},
+							 {"Server geeft een fout. Staat de module in de app?",
+							  "Opnieuw koppelen? Druk op aan en houd dan de knop bovenop 10 s vast."},
+							  "Over 30 min (500)"); }},
 			{"06-info-qr", [](ScreenLayout &l)
 			 { l.DrawQR("https://www.needforheat.nl/info/living-room-module", 10, "  Info? Scan!  "); }},
 			{"07-status-living-room", [](ScreenLayout &l)
@@ -95,7 +96,7 @@ namespace
 				 ScreenLayout::Status s;
 				 s.date = "18 nov";
 				 s.badge = "TEST";
-				 s.device = "WK";
+				 s.device = "Slaapkamer 2";
 				 s.battery = 5; // on USB power
 				 s.bigLabel = "CO₂";
 				 s.bigValue = "612";
@@ -141,6 +142,18 @@ namespace
 							 "Galaxy A54", "Fairphone 5", "terug"},
 							6);
 			 }},
+			// Registering a smartphone: the longest Bluetooth names (PhoneList::PairingName); see PairingNamesFit().
+			{"10b-pairing-name-kids-room", [](ScreenLayout &l)
+			 { l.DrawMenu({"TOEVOEGEN?", "Ga op je mobiel", "naar Bluetooth", "en koppel met:",
+						   PhoneList::PairingName("Kinderkamer 2"), "terug"}, 5); }},
+			{"10c-pairing-name-other", [](ScreenLayout &l)
+			 { l.DrawMenu({"TOEVOEGEN?", "Ga op je mobiel", "naar Bluetooth", "en koppel met:",
+						   PhoneList::PairingName("Andere ruimte 2"), "terug"}, 5); }},
+			// Subscript digits in a menu row, highlighted or not, and in a message.
+			{"10d-menu-subscript", [](ScreenLayout &l)
+			 { l.DrawMenu({"Status", "CO₂-sensor: geen", "CO₂ kalibreren", "terug"}, 2); }},
+			{"10e-message-subscript", [](ScreenLayout &l)
+			 { l.DrawMessage("CO₂ kalibreren", {"Geen CO₂-sensor gevonden.", "Er is niets aangepast."}, ""); }},
 			// The device menu (DeviceMenu, 21-11): main menu, the Status and Batterij pages, a confirmation.
 			{"30-device-menu", [](ScreenLayout &l)
 			 {
@@ -392,6 +405,29 @@ namespace
 	}
 } // namespace
 
+namespace
+{
+	/** The participant looks for this name on the phone, so it may never be cut off (all rooms of the server). */
+	bool PairingNamesFit(LGFX_Sprite &canvas, const ScreenLayout::FontSet &fonts)
+	{
+		bool fit = true;
+		canvas.setFont(fonts.text);
+		for (const char *room : {"Woonkamer", "Keuken", "Slaapkamer", "Werkkamer", "Kinderkamer", "Eetkamer", "Badkamer", "Hal",
+								 "Overloop", "Zolder", "Bijkeuken", "Garage", "Andere ruimte"})
+			for (const char *number : {"", " 2", " 3", " 4", " 5", " 6", " 7", " 8", " 9"})
+			{
+				const std::string name = PhoneList::PairingName(std::string(room) + number);
+				const int width = canvas.textWidth(name.c_str());
+				if (width > ScreenLayout::W - 10) // the margins of DrawMenu
+				{
+					std::fprintf(stderr, "%s: \"%s\" is too wide (%d)\n", fonts.name, name.c_str(), width);
+					fit = false;
+				}
+			}
+		return fit;
+	}
+} // namespace
+
 int main(int argc, char **argv)
 {
 	std::string outDir = argc > 1 ? argv[1] : ".";
@@ -409,6 +445,8 @@ int main(int argc, char **argv)
 	const auto &sets = ScreenLayout::FontSets();
 	for (size_t i = 0; i < sets.size(); i++)
 	{
+		if (i == 0 && !PairingNamesFit(canvas, sets[i])) // the first set is the one devices use
+			failures++;
 		for (const auto &sample : Samples())
 		{
 			ScreenLayout layout(canvas, sets[i]);
