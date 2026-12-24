@@ -49,7 +49,7 @@ namespace PhoneSync
 		constexpr uint32_t CALL_EVERY_MS = 300;
 		constexpr uint32_t LIST_EVERY_MS = 700;
 		constexpr int MAX_LISTS = 8; // per session: enough to agree, and no endless exchange
-		constexpr uint32_t TAIL_MS = 1500; // after the upload; Meet() is for the devices that upload at another moment
+		constexpr uint32_t EXCHANGE_MS = 1500; // after the upload; Meet() is for the devices that upload at another moment
 		constexpr uint32_t MEET_MS = PhoneList::MEET_FOR_S * 1000;
 		// Both agree: stop early, but only after the other device had time to hear this one too.
 		constexpr uint32_t AGREED_MS = 1500;
@@ -67,9 +67,8 @@ namespace PhoneSync
 
 		std::atomic<bool> s_running{false};
 		std::atomic<bool> s_cancel{false};
-		std::atomic<bool> s_radioUsed{false}; // from Begin() until the task has given the radio back
-		std::atomic<uint32_t> s_stopFrom{0}; // in ms, 0: the upload still runs
-		std::atomic<uint32_t> s_tail{TAIL_MS}; // how long to go on from then
+		std::atomic<bool> s_radioUsed{false}; // from Run() until the task has given the radio back
+		std::atomic<uint32_t> s_duration{EXCHANGE_MS};
 		QueueHandle_t s_received = nullptr;
 		SemaphoreHandle_t s_done = nullptr;
 
@@ -316,14 +315,14 @@ namespace PhoneSync
 				ESP_LOGE(TAG, "Could not prepare the encryption.");
 				return;
 			}
+			const uint32_t start = NowMs();
 			uint32_t lastCall = 0, lastList = 0, agreedAt = 0;
 			bool called = false, listSent = false, sendList = false, heardAny = false, agreed = false;
 			int lists = 0;
 			while (!s_cancel)
 			{
 				const uint32_t now = NowMs();
-				const uint32_t stopFrom = s_stopFrom;
-				if (stopFrom != 0 && (now - stopFrom >= s_tail || (agreed && now - agreedAt >= AGREED_MS)))
+				if (now - start >= s_duration || (agreed && now - agreedAt >= AGREED_MS))
 					break;
 				if (!called || now - lastCall >= CALL_EVERY_MS)
 				{
@@ -437,53 +436,50 @@ namespace PhoneSync
 		NVS::Erase(NVS_NAMESPACE, NVS_KEY_HOME_KEY);
 	}
 
-	void Begin()
+	namespace
 	{
-		// Without power save, Wi-Fi and Bluetooth cannot be on together (ESP-IDF restarts the device then).
-		if (s_running || esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED)
-			return;
+		/** Listen and call out for so long, unless the devices agree earlier. */
+		void Run(uint32_t duration_ms)
 		{
-			std::lock_guard<std::mutex> lock(s_mutex);
-			std::string hex;
-			if (s_forgotten || NVS::Get(NVS_NAMESPACE, NVS_KEY_HOME_KEY, hex) != ESP_OK || hex.empty())
-				return; // an older server, or not known before the first upload
-		}
-		if (s_received == nullptr)
-			s_received = xQueueCreate(6, sizeof(Message));
-		if (s_done == nullptr)
-			s_done = xSemaphoreCreateBinary();
-		if (s_received == nullptr || s_done == nullptr)
-			return;
-		xQueueReset(s_received);
-		s_cancel = false;
-		s_stopFrom = 0;
-		s_tail = TAIL_MS;
-		s_running = true;
-		s_radioUsed = true;
-		if (xTaskCreate(SyncTask, "PhoneSync", 6144, nullptr, 2, nullptr) != pdPASS)
-		{
-			ESP_LOGW(TAG, "Not enough memory for a task now.");
-			s_radioUsed = false;
+			// Without power save, Wi-Fi and Bluetooth cannot be on together (ESP-IDF restarts the device then).
+			if (s_running || esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED)
+				return;
+			{
+				std::lock_guard<std::mutex> lock(s_mutex);
+				std::string hex;
+				if (s_forgotten || NVS::Get(NVS_NAMESPACE, NVS_KEY_HOME_KEY, hex) != ESP_OK || hex.empty())
+					return; // an older server, or not known before the first upload
+			}
+			if (s_received == nullptr)
+				s_received = xQueueCreate(6, sizeof(Message));
+			if (s_done == nullptr)
+				s_done = xSemaphoreCreateBinary();
+			if (s_received == nullptr || s_done == nullptr)
+				return;
+			xQueueReset(s_received);
+			s_cancel = false;
+			s_duration = duration_ms;
+			s_running = true;
+			s_radioUsed = true;
+			if (xTaskCreate(SyncTask, "PhoneSync", 6144, nullptr, 2, nullptr) != pdPASS)
+			{
+				ESP_LOGW(TAG, "Not enough memory for a task now.");
+				s_radioUsed = false;
+				s_running = false;
+				return;
+			}
+			xSemaphoreTake(s_done, portMAX_DELAY);
 			s_running = false;
 		}
-	}
+	} // namespace
+
+	void Exchange() { Run(EXCHANGE_MS); }
 
 	void Cancel()
 	{
 		s_cancel = true;
 		for (int i = 0; i < 100 && s_radioUsed; i++)
 			vTaskDelay(pdMS_TO_TICKS(20));
-	}
-
-	void Finish()
-	{
-		if (!s_running)
-			Begin(); // the first upload just brought the secret
-		if (!s_running)
-			return;
-		s_stopFrom = std::max<uint32_t>(NowMs(), 1);
-		xSemaphoreTake(s_done, portMAX_DELAY);
-		s_running = false;
 	}
 
 	void Meet()
@@ -503,10 +499,6 @@ namespace PhoneSync
 		}
 		ESP_LOGI(TAG, "Meeting the other devices in %d s.", static_cast<int>(wait_s));
 		vTaskDelay(pdMS_TO_TICKS(wait_s * 1000)); // Wi-Fi in power save meanwhile
-		Begin();
-		if (!s_running)
-			return;
-		s_tail = MEET_MS;
-		Finish();
+		Run(MEET_MS);
 	}
 } // namespace PhoneSync

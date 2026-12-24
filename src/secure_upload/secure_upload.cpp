@@ -332,13 +332,10 @@ namespace SecureUpload
 			ESP_LOGW(TAG, "No Wi-Fi: no upload this round.");
 			return;
 		}
-#ifdef CONFIG_NFH_PRESENCE_DETECTION
-		PhoneSync::Begin(); // the other devices of this household are awake now too
-#endif // CONFIG_NFH_PRESENCE_DETECTION
 		UploadPersistent();
 		UploadMemory();
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
-		PhoneSync::Finish();
+		PhoneSync::Exchange(); // not during the upload: that keeps the radio to itself
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 		if (s_lastSuccessfulUpload != before && s_lastSuccessfulUpload > 0)
 			NVS::Set(NVS_NAMESPACE, NVS_KEY_LAST_UPLOAD, static_cast<uint32_t>(s_lastSuccessfulUpload));
