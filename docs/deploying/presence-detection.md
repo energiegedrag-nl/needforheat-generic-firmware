@@ -24,7 +24,7 @@ A phone is removed by choosing its name in the same list. The participants' manu
 A smartphone has to be registered (or removed) on one device only: the devices of one account keep their lists the same, without the server ever getting a Bluetooth address.
 
 - The server gives all devices of an account the same secret, `home_key`, at activation and with every upload.
-- After its upload, and again 30 seconds after the start of the measurement round, when all devices of the home listen, a device calls out over its Wi-Fi radio (ESP-NOW, not through the router) with a digest of its list, encrypted with that secret (AES-256-GCM). A device with another list sends it; both keep the newest change per smartphone.
+- After its upload, and again 60 seconds after the start of the measurement round, when all devices of the home listen, a device calls out over its Wi-Fi radio (ESP-NOW, not through the router) with a digest of its list, encrypted with that secret (AES-256-GCM). A device with another list sends it; both keep the newest change per smartphone.
 - No answer is normal: most devices sleep. Every device keeps the whole list, with the removed smartphones marked, so it catches up at a later upload moment, also through a third device. With USB power a change arrives in the next round; on battery the devices meet in two upload rounds a day (03:00 and 15:00 in winter), because waiting costs energy; **Nu meten** on both devices at the same time does it at once.
 - The devices must be within radio range and on the same Wi-Fi channel. In a home with several access points on different channels they may not hear each other; then register the smartphone on each device.
 
