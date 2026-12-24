@@ -141,6 +141,11 @@ namespace
 							 "Galaxy A54", "Fairphone 5", "terug"},
 							6);
 			 }},
+			// Subscript digits in a menu row, highlighted or not, and in a message.
+			{"10d-menu-subscript", [](ScreenLayout &l)
+			 { l.DrawMenu({"Status", "CO₂-sensor: geen", "CO₂ kalibreren", "terug"}, 2); }},
+			{"10e-message-subscript", [](ScreenLayout &l)
+			 { l.DrawMessage("CO₂ kalibreren", {"Geen CO₂-sensor gevonden.", "Er is niets aangepast."}, ""); }},
 			// The device menu (DeviceMenu, 21-11): main menu, the Status and Batterij pages, a confirmation.
 			{"30-device-menu", [](ScreenLayout &l)
 			 {
