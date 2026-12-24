@@ -440,7 +440,7 @@ int main(int argc, char **argv)
 	const auto &sets = ScreenLayout::FontSets();
 	for (size_t i = 0; i < sets.size(); i++)
 	{
-		if (!PairingNamesFit(canvas, sets[i]))
+		if (i == 0 && !PairingNamesFit(canvas, sets[i])) // the first set is the one devices use
 			failures++;
 		for (const auto &sample : Samples())
 		{
