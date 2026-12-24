@@ -25,25 +25,41 @@
 #ifndef NFH_BATTERY_SWITCH_OFF_V
 #define NFH_BATTERY_SWITCH_OFF_V 3.60
 #endif
+// The same with cells in a BatteryBASE. On 23-12-2026 U3 started a charge from an empty set at 3.608 V at rest, so 3.60 V
+// came too late there. 3.65 V is a margin above that one event, not a measured minimum; it costs about 15 h of 16 days.
+#ifndef NFH_BATTERY_SWITCH_OFF_CELLS_V
+#define NFH_BATTERY_SWITCH_OFF_CELLS_V 3.65
+#endif
 
 namespace BatteryMonitor
 {
 	constexpr double SWITCH_OFF_V = NFH_BATTERY_SWITCH_OFF_V;
+	constexpr double SWITCH_OFF_CELLS_V = NFH_BATTERY_SWITCH_OFF_CELLS_V;
+	constexpr double WARN_V = 3.65;		  // at least Critical from here
+	constexpr double WARN_CELLS_V = 3.68; // the same with cells in a BatteryBASE
 	constexpr double SWITCH_OFF_AT_ONCE_V = 3.50; // no second reading needed any more
 	constexpr double PLAUSIBLE_V = 2.0;			  // below this the reading failed: the CoreInk does not run on it
+
+	/** The switch-off voltage, with or without cells in a BatteryBASE; 0 when the build never switches off. */
+	inline constexpr double SwitchOffVoltage(bool cellsIn)
+	{
+		if (SWITCH_OFF_V <= 0)
+			return 0;
+		return cellsIn && SWITCH_OFF_CELLS_V > SWITCH_OFF_V ? SWITCH_OFF_CELLS_V : SWITCH_OFF_V;
+	}
 
 	/**
 	 * Whether a module with this resting voltage (at boot, before Wi-Fi) has to switch off after this round. One low
 	 * reading is not enough, since it then stays off until someone acts: the next round on battery must be low too,
 	 * unless the voltage is at or below SWITCH_OFF_AT_ONCE_V. onBattery: the RTC alarm switched the module on, so it was
 	 * off (a start by hand or USB never switches off). charging: a BatteryBASE charges the LiPo.
-	 * low: an earlier reading was low; kept by the caller between rounds (NVS) and updated here.
+	 * cellsIn: cells in a BatteryBASE, so the higher limit. low: an earlier reading was low; kept by the caller between rounds (NVS) and updated here.
 	 */
-	inline bool SwitchOffDue(double rest_V, bool onBattery, bool charging, bool &low)
+	inline bool SwitchOffDue(double rest_V, bool onBattery, bool charging, bool &low, bool cellsIn = false)
 	{
 		if (rest_V < PLAUSIBLE_V)
 			return false;
-		if (charging || rest_V > SWITCH_OFF_V)
+		if (charging || rest_V > SwitchOffVoltage(cellsIn))
 		{
 			low = false;
 			return false;
@@ -55,21 +71,64 @@ namespace BatteryMonitor
 		return due;
 	}
 
+	/**
+	 * Resting voltage (at boot, before Wi-Fi) against the part of the running time left until 3.40 V. Measured on one
+	 * living room module (CoreInk 390 mAh, off between 10-minute rounds, uploads every 3 hours) from the end of a
+	 * BatteryBASE charge on 15-12-2026 to 22-12-2026: 169 h (needforheat-living-room-module-firmware,
+	 * docs/battery-discharge). The use was steady, so the part of the time left serves as the state of charge. Read with
+	 * the radio on, 7 mV added for the resting voltage. After 3.70 V about 38 h are left until the module switches itself
+	 * off at 3.60 V, after 3.65 V about 15 h.
+	 * Not every CoreInk reads the same: the Brains4Buildings device of 2022 (the table until December 2026) read about
+	 * 0.085 V higher for the same part of its discharge.
+	 */
+	inline double SocFromVoltage(double v)
+	{
+		static const double table[][2] = {
+			{3.40, 0.000}, {3.50, 0.005}, {3.55, 0.017}, {3.58, 0.023}, {3.60, 0.033}, {3.61, 0.055}, {3.62, 0.086},
+			{3.63, 0.101}, {3.64, 0.111}, {3.65, 0.119}, {3.66, 0.132}, {3.67, 0.175}, {3.68, 0.206}, {3.69, 0.234},
+			{3.70, 0.259}, {3.71, 0.317}, {3.72, 0.366}, {3.74, 0.444}, {3.76, 0.499}, {3.80, 0.554}, {3.85, 0.633},
+			{3.90, 0.716}, {3.95, 0.806}, {4.00, 0.856}, {4.05, 0.928}, {4.10, 0.982}, {4.13, 1.000}};
+		constexpr int n = sizeof(table) / sizeof(table[0]);
+		if (v <= table[0][0])
+			return 0.0;
+		if (v >= table[n - 1][0])
+			return 1.0;
+		for (int i = 1; i < n; i++)
+		{
+			if (v <= table[i][0])
+			{
+				double f = (v - table[i - 1][0]) / (table[i][0] - table[i - 1][0]);
+				return table[i - 1][1] + f * (table[i][1] - table[i - 1][1]);
+			}
+		}
+		return 1.0;
+	}
+
 	/** Battery and energy model of a device type. */
 	struct Model
 	{
 		double capacity_J = 390.0 * 3.7 * 3.6; // 390 mAh at 3.7 V nominal = 5195 J
 		double usable = 0.85;					// part of the capacity that the device can use (ageing, cut-off, cold)
-		// Expected use per hour of a CoreInk that switches off between rounds. Measured in the Brains4Buildings test
-		// (29-8 to 3-9-2022: SCD41, 2 Bluetooth name requests, Wi-Fi upload and screen update every 10 minutes): about
-		// 128 h from full to empty, so about 4400 J / 128 h = 34 J/h. A CoreInk that does not switch off (the CH9102
-		// batches before the GPIO1 fix in powerpin_reset) used about 490 J/h; the factor learned on battery corrects
-		// such differences per device (up to MAX_FACTOR).
-		double perHour_J = 34.0;
-		double emptySoc = 0.005;	// below this the cell is treated as empty (3.40 V: about 40 minutes left)
-		double criticalSoc = 0.033; // past the knee (3.65 V, about 4 hours left in the 2022 test): at least Critical, whatever
-									// the hours say. Above the voltage where a module switches itself off, so the warning comes first.
+		// Expected use per hour of a CoreInk that switches off between rounds, on the scale of capacity_J x usable: a
+		// living room module ran 169 h from full to 3.40 V (table above), so about 4400 J / 169 h = 26 J/h. A CoreInk that
+		// does not switch off (the CH9102 batches before the GPIO1 fix in powerpin_reset) used about 490 J/h; the factor
+		// learned on battery corrects such differences per device (up to MAX_FACTOR).
+		double perHour_J = 26.2;
+		// Below this the cell is treated as empty: where the module switches itself off (3.40 V when it never does), so
+		// the hours left count down to that moment.
+		double emptySoc = SocFromVoltage(SWITCH_OFF_V > 3.40 ? SWITCH_OFF_V : 3.40);
+		double criticalSoc = SocFromVoltage(WARN_V); // at least Critical, whatever the hours say: about 15 h before the
+												   // switch-off at 3.60 V, so the warning comes by day
 	};
+
+
+	/** Set where the battery counts as empty and nearly empty, with or without cells in a BatteryBASE. */
+	inline void SetLimits(Model &model, bool cellsIn)
+	{
+		const double off_V = SwitchOffVoltage(cellsIn);
+		model.emptySoc = SocFromVoltage(off_V > 3.40 ? off_V : 3.40);
+		model.criticalSoc = SocFromVoltage(cellsIn && off_V > 0 ? WARN_CELLS_V : WARN_V);
+	}
 
 	constexpr double MIN_FACTOR = 0.05; // a device may use 20 times less than the default
 	constexpr double MAX_FACTOR = 20.0; // or 20 times more (one that does not switch off between rounds: about 14 times)
@@ -102,10 +161,26 @@ namespace BatteryMonitor
 		// A fresh state waits too: after an erase the first round may count as battery while the plug is still in or
 		// just pulled (device 8, 6-12-2026: a point at 4.12 V, 2 h later learned as 5.7 times the model).
 		int64_t learnFrom = -1;
+		// USB was pulled then with the cell not full (UTC s); 0: no, or the cell was full. See PartialChargeOffset_V.
+		int64_t partialSince = 0;
 	};
 
 	constexpr int64_t SETTLE_S = 3 * 3600;		 // wait this long after USB or a charge before the first learning point
 	constexpr double FAR_OFF_MIN_HOURS = 6.0; // a big correction at once only from at least this many hours of data
+
+	/**
+	 * How much the resting voltage (V) reads too high, so long after a charge that did not fill the cell. The table was
+	 * measured from a full cell, so there its own settling is in it. On 22-12-2026 a nearly empty cell got 50 minutes of
+	 * USB and read 3.70 V: about 27 h were left, not the 48 h of the table; ten hours later the two agreed. One
+	 * measurement: careful rather than exact.
+	 */
+	inline double PartialChargeOffset_V(double hoursSince)
+	{
+		constexpr double START_V = 0.035;
+		constexpr double DECAY_H = 8.0;
+		return hoursSince < 0 || hoursSince > 48 ? 0.0 : START_V * std::exp(-hoursSince / DECAY_H);
+	}
+	constexpr double PARTIAL_BELOW_V = 4.05; // first reading after USB below this: the cell was not full
 
 	/** Result of one update. */
 	struct Reading
@@ -119,38 +194,6 @@ namespace BatteryMonitor
 		Level level = Level::Unknown;
 		int bars = -1; // 0..4 for the icon; -1: no icon
 	};
-
-	/**
-	 * Voltage against the part of the running time left, from the Brains4Buildings battery test of a CoreInk that
-	 * switches off between rounds (390 mAh FLY 502728, 10-minute rounds with SCD41, Bluetooth, Wi-Fi upload and screen;
-	 * 29-8 to 3-9-2022, about 128 h; digitized from figure 5.6 of B4B report D2.1-2.31, smoothed). Because the use was
-	 * steady, the state of charge here is the part of the running time that is left. The middle is flat (3.78 to
-	 * 3.80 V covers 24 to 37 %), so there one ADC step of 0.01 V moves the estimate by several percent. The knee is at
-	 * about 3.70 V (10 h left); after 3.60 V about 3 h are left, after 3.40 V about 40 minutes. A device that stays on
-	 * (about 14 times the current) reads lower under load: its knee was at 3.62 V.
-	 */
-	inline double SocFromVoltage(double v)
-	{
-		static const double table[][2] = {
-			{3.30, 0.000}, {3.40, 0.005}, {3.50, 0.012}, {3.60, 0.025}, {3.65, 0.033}, {3.70, 0.076}, {3.72, 0.116},
-			{3.74, 0.153}, {3.76, 0.193}, {3.78, 0.239}, {3.80, 0.365}, {3.82, 0.432}, {3.84, 0.469}, {3.86, 0.489},
-			{3.88, 0.524}, {3.90, 0.552}, {3.92, 0.628}, {3.95, 0.675}, {3.98, 0.705}, {4.01, 0.783}, {4.05, 0.808},
-			{4.10, 0.876}, {4.15, 0.916}, {4.20, 0.965}, {4.24, 1.000}};
-		constexpr int n = sizeof(table) / sizeof(table[0]);
-		if (v <= table[0][0])
-			return 0.0;
-		if (v >= table[n - 1][0])
-			return 1.0;
-		for (int i = 1; i < n; i++)
-		{
-			if (v <= table[i][0])
-			{
-				double f = (v - table[i - 1][0]) / (table[i][0] - table[i - 1][0]);
-				return table[i - 1][1] + f * (table[i][1] - table[i - 1][1]);
-			}
-		}
-		return 1.0;
-	}
 
 	/**
 	 * On USB power: the charger keeps the cell near 4.2 V, or the resting voltage rises between two readings. A full cell
@@ -247,6 +290,7 @@ namespace BatteryMonitor
 		r.usb = externalPower || (!charging && !knownOnBattery && OnUsb(voltage, state));
 		r.bars = BarsFor(r.soc);
 
+		const bool afterBbaseCharge = state.chargeStart != 0 || state.chargeHours >= 0;
 		if (r.usb || !charging)
 		{
 			if (state.chargeStart != 0 || state.chargeHours >= 0)
@@ -265,10 +309,12 @@ namespace BatteryMonitor
 			if (state.learnFrom != -1)
 				dirty = true;
 			state.learnFrom = -1;
+			state.partialSince = 0;
 		}
 		else if (charging)
 		{
 			r.charging = true;
+			state.partialSince = 0; // it fills the cell
 			// Learning point kept while it charges; after the charge learning starts again once the voltage settled.
 			if (state.learnFrom != -1)
 				dirty = true;
@@ -285,8 +331,14 @@ namespace BatteryMonitor
 			if (state.learnFrom == -1)
 			{
 				state.learnFrom = now + SETTLE_S; // the first reading on battery after USB or a charge
+				state.partialSince = !afterBbaseCharge && voltage < PARTIAL_BELOW_V ? now : 0;
 				dirty = true;
 			}
+			// The charge behind the hours: lower than the voltage says for a while after a partial charge. The bars, the
+			// uploaded charge and the levels by voltage keep the plain reading.
+			double soc = r.soc;
+			if (state.partialSince > 0)
+				soc = SocFromVoltage(voltage - PartialChargeOffset_V((now - state.partialSince) / 3600.0));
 			if (now < state.learnFrom)
 			{
 				if (state.sampleSoc >= 0)
@@ -295,16 +347,16 @@ namespace BatteryMonitor
 				state.sampleTime = 0;
 			}
 			else if (state.sampleSoc < 0 || now < state.sampleTime || now - state.sampleTime > LEARN_MAX_S ||
-				r.soc > state.sampleSoc + 0.02)
+				soc > state.sampleSoc + 0.02)
 			{
 				state.sampleTime = now;
-				state.sampleSoc = r.soc;
+				state.sampleSoc = soc;
 				dirty = true;
 			}
-			else if (now - state.sampleTime >= LEARN_MIN_S && state.sampleSoc - r.soc >= LEARN_MIN_DROP)
+			else if (now - state.sampleTime >= LEARN_MIN_S && state.sampleSoc - soc >= LEARN_MIN_DROP)
 			{
 				double hours = (now - state.sampleTime) / 3600.0;
-				double used = (state.sampleSoc - r.soc) * model.capacity_J * model.usable / hours;
+				double used = (state.sampleSoc - soc) * model.capacity_J * model.usable / hours;
 				double ratio = used / model.perHour_J;
 				// Far off (the model was wrong for this device): move most of the way at once, but only from enough hours
 				// of data (a short interval can still hold some settling); else smooth.
@@ -312,10 +364,10 @@ namespace BatteryMonitor
 				double weight = farOff && hours >= FAR_OFF_MIN_HOURS ? 0.8 : 0.3;
 				state.factor = std::min(MAX_FACTOR, std::max(MIN_FACTOR, (1 - weight) * state.factor + weight * ratio));
 				state.sampleTime = now;
-				state.sampleSoc = r.soc;
+				state.sampleSoc = soc;
 				dirty = true;
 			}
-			r.hours = HoursLeft(r.soc, model, state.factor, extra_J);
+			r.hours = HoursLeft(soc, model, state.factor, extra_J);
 			if (extra_J >= 0)
 				r.extraHours = HoursLeft(model.emptySoc, model, state.factor, extra_J);
 			r.level = LevelFor(r.hours, r.soc, model, state.level);
@@ -377,50 +429,52 @@ namespace BatteryMonitor
 	}
 
 	/**
-	 * "4.02,1795000000,0.81,1.20,3,0,-1.00,0" for NVS: lastVoltage, sampleTime, sampleSoc, factor, level, chargeStart,
-	 * chargeHours (since 6-12-2026), learnFrom (since 6-12-2026, later). Parse still takes the five- and seven-field
-	 * forms; those wait SETTLE_S before learning (learnFrom -1), as after USB.
+	 * "4.02,1795000000,0.81,1.20,3,0,-1.00,0,0" for NVS: lastVoltage, sampleTime, sampleSoc, factor, level, chargeStart,
+	 * chargeHours, learnFrom, partialSince. Forms with five, seven or eight fields are from before the table of December
+	 * 2026: their factor and learning point belong to the old table, so learning starts again (as after USB).
 	 */
 	inline std::string Serialize(const State &s)
 	{
-		char text[160];
-		std::snprintf(text, sizeof(text), "%.3f,%lld,%.4f,%.3f,%d,%lld,%.2f,%lld", s.lastVoltage,
+		char text[180];
+		std::snprintf(text, sizeof(text), "%.3f,%lld,%.4f,%.3f,%d,%lld,%.2f,%lld,%lld", s.lastVoltage,
 					  static_cast<long long>(s.sampleTime), s.sampleSoc, s.factor, static_cast<int>(s.level),
-					  static_cast<long long>(s.chargeStart), s.chargeHours, static_cast<long long>(s.learnFrom));
+					  static_cast<long long>(s.chargeStart), s.chargeHours, static_cast<long long>(s.learnFrom),
+					  static_cast<long long>(s.partialSince));
 		return text;
 	}
 
 	/** Reads what Serialize wrote; false (and s unchanged) for anything else. */
 	inline bool Parse(const std::string &text, State &s)
 	{
-		double v, soc, factor, chargeHours = -1;
-		long long t, chargeStart = 0, learnFrom = -1;
-		int level;
+		double v = 0, soc = -1, factor = 1, chargeHours = -1;
+		long long t = 0, chargeStart = 0, learnFrom = -1, partialSince = 0;
+		int level = 0;
+		const int fields = static_cast<int>(std::count(text.begin(), text.end(), ',')) + 1;
 		int used = 0;
-		int n = std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d,%lld,%lf,%lld%n", &v, &t, &soc, &factor, &level,
+		int n = 0;
+		if (fields == 9)
+			n = std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d,%lld,%lf,%lld,%lld%n", &v, &t, &soc, &factor, &level,
+							&chargeStart, &chargeHours, &learnFrom, &partialSince, &used);
+		else if (fields == 8)
+			n = std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d,%lld,%lf,%lld%n", &v, &t, &soc, &factor, &level,
 							&chargeStart, &chargeHours, &learnFrom, &used);
-		if (n != 8)
-		{
-			// The seven-field form (6-12-2026): no learnFrom, so wait as after USB.
-			used = 0;
-			learnFrom = -1;
+		else if (fields == 7)
 			n = std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d,%lld,%lf%n", &v, &t, &soc, &factor, &level, &chargeStart,
 							&chargeHours, &used);
-		}
-		if (n != 8 && n != 7)
-		{
-			// The five-field form (before 6-12-2026): no charge noted.
-			used = 0;
-			chargeStart = 0;
-			chargeHours = -1;
-			if (std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d%n", &v, &t, &soc, &factor, &level, &used) != 5)
-				return false;
-		}
-		if (used != static_cast<int>(text.size()))
+		else if (fields == 5)
+			n = std::sscanf(text.c_str(), "%lf,%lld,%lf,%lf,%d%n", &v, &t, &soc, &factor, &level, &used);
+		if (n != fields || used != static_cast<int>(text.size()))
 			return false;
 		if (v < 0 || v > 5 || factor < MIN_FACTOR || factor > MAX_FACTOR || soc > 1 || level < 0 || level > static_cast<int>(Level::Empty) ||
-			chargeStart < 0 || learnFrom < -1)
+			chargeStart < 0 || learnFrom < -1 || partialSince < 0)
 			return false;
+		if (fields != 9)
+		{
+			t = 0;
+			soc = -1;
+			factor = 1.0;
+			learnFrom = -1;
+		}
 		s.lastVoltage = v;
 		s.sampleTime = t;
 		s.sampleSoc = soc;
@@ -429,6 +483,7 @@ namespace BatteryMonitor
 		s.chargeStart = chargeStart;
 		s.chargeHours = chargeHours;
 		s.learnFrom = learnFrom;
+		s.partialSince = partialSince;
 		return true;
 	}
 

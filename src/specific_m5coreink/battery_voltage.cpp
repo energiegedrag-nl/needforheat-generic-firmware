@@ -117,6 +117,7 @@ namespace M5CoreInkSpecific
             time_t now = time(nullptr);
             // A BatteryBASE's cells will refill the LiPo: their energy adds to the hours left (-1: none).
             const double cells_J = BatteryBaseDriver::CellsLeft_J();
+            BatteryMonitor::SetLimits(s_model, BatteryBaseDriver::CellsIn());
             bool dirty = false;
             if (now < 1704067200) // before 2024: the clock is not set yet, so do not learn (or store) anything
             {
@@ -167,7 +168,8 @@ namespace M5CoreInkSpecific
             const bool lowBefore = NVS::Get(NVS_NAMESPACE, NVS_KEY_LOW, text) == ESP_OK && text == "1";
             bool low = lowBefore;
             std::lock_guard<std::mutex> lock(s_mutex);
-            s_lastRound = BatteryMonitor::SwitchOffDue(rest_V, s_knownOnBattery, charging || s_otherCharger, low);
+            s_lastRound = BatteryMonitor::SwitchOffDue(rest_V, s_knownOnBattery, charging || s_otherCharger, low,
+                                                       BatteryBaseDriver::CellsIn());
             if (low != lowBefore)
             {
                 auto err = NVS::Set(NVS_NAMESPACE, NVS_KEY_LOW, std::string(low ? "1" : "0"));

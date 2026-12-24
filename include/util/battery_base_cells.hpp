@@ -57,8 +57,14 @@ namespace BatteryBase
 		double newSetRise_V = 0.15;	   // a resting voltage this much above the previous one: other cells were put in
 		double absentBelow_V = 1.0;	   // no cells in the holder (0.010 V measured without them)
 		double restDrop_V = 0.02;	   // keep the resting voltages in steps of this (spares NVS writes)
-		double nimh_mAh = 472;		   // into the LiPo: 3 x 750 mAh LADDA (700 usable) x 90 % to 1.0 V per cell x 77 %
-		double alkaline_mAh = 749;	   // into the LiPo: about 1000 mAh per cell at the charge current, to 0.93 V, x 77 %
+		// Counted charge (CountCharge) of a full set. NiMH: measured, 3 x 750 mAh LADDA gave 613 mAh in 7 full charges
+		// (4 to 16-12-2026). Alkaline: calculated (about 1000 mAh per cell at the charge current, to 0.93 V, x 77 % = 749
+		// mAh into the LiPo), divided by countedShare; not measured yet.
+		double nimh_mAh = 610;
+		double alkaline_mAh = 1010;
+		// Part of the counted charge that keeps the module running, on the energy scale of the battery monitor: those 7
+		// charges ran it for 230 h, or 452 mAh at 26.2 J/h. The count also holds the CoreInk's own use while awake.
+		double countedShare = 0.74;
 		double lipo_V = 3.7;		   // to turn LiPo charge into energy, as the battery monitor does
 		int64_t maxGap_s = 30 * 60;	   // longer between two rounds: count no more than this (a missed round, a restart)
 		double chargingAbove_A = Policy().chargingAbove_A;
@@ -98,6 +104,12 @@ namespace BatteryBase
 		return rest_V >= m.alkalineAbove_V ? Chemistry::Alkaline : Chemistry::NiMH;
 	}
 
+	/** Cells in the holder? A failed reading (negative) counts as yes: the careful side for the switch-off voltage. */
+	inline bool CellsIn(double cells_V, const CellsModel &m = CellsModel())
+	{
+		return cells_V < 0 || cells_V >= m.absentBelow_V;
+	}
+
 	/** The model's capacity of a kind of set. */
 	inline double Capacity_mAh(Chemistry c, const CellsModel &m = CellsModel())
 	{
@@ -108,7 +120,8 @@ namespace BatteryBase
 	inline double Capacity_mAh(const CellsState &s, const CellsModel &m = CellsModel())
 	{
 		double learned = s.chemistry == Chemistry::Alkaline ? s.alkalineCap_mAh : s.nimhCap_mAh;
-		return learned > 0 ? learned : Capacity_mAh(s.chemistry, m);
+		// Capacities are only learned upwards; one below the model was learned against an older, lower model.
+		return std::max(learned, Capacity_mAh(s.chemistry, m));
 	}
 
 	/**
@@ -287,7 +300,7 @@ namespace BatteryBase
 	inline double Left_J(const CellsState &s, const CellsModel &m = CellsModel())
 	{
 		double left = Left_mAh(s, m);
-		return left > 0 ? left * m.lipo_V * 3.6 : 0;
+		return left > 0 ? left * m.countedShare * m.lipo_V * 3.6 : 0;
 	}
 
 	/**
