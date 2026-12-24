@@ -790,6 +790,17 @@ namespace GenericESP32Firmware
         }
 
         /**
+         * Before the credentials from the app are stored: allow both ways to derive the WPA3 key (hunting and pecking,
+         * and hash-to-element, which some WPA3-only routers demand). Called directly by the provisioning manager, so
+         * `data` is the configuration itself; the same event on the event loop only has a copy.
+         */
+        void ProvisioningCallback(void *, network_prov_cb_event_t event, void *data)
+        {
+            if (event == NETWORK_PROV_SET_WIFI_STA_CONFIG && data != nullptr)
+                static_cast<wifi_config_t *>(data)->sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+        }
+
+        /**
          * Initialize provisioning based on defined configuration.
          *
          * @returns ESP error.
@@ -806,7 +817,7 @@ namespace GenericESP32Firmware
             wifiProvConfig.scheme = network_prov_scheme_softap;
 #endif // CONFIG_NFH_PROV_TRANSPORT_SOFTAP
             wifiProvConfig.scheme_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
-            wifiProvConfig.app_event_handler = NETWORK_PROV_EVENT_HANDLER_NONE;
+            wifiProvConfig.app_event_handler = {.event_cb = ProvisioningCallback, .user_data = nullptr};
 
             auto err = network_prov_mgr_init(wifiProvConfig);
             if (Error::Check(err, TAG))
