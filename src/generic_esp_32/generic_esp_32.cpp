@@ -1470,12 +1470,10 @@ namespace GenericESP32Firmware
 #ifdef M5STACK_COREINK
             const std::string reason = status <= 0 ? "Server niet bereikbaar."
                                        : refused   ? "Server weigert de module."
-                                                   : "Server antwoordt met een fout. Is de module al toegevoegd in de app?";
+                                                   : "Server geeft een fout. Staat de module in de app?";
             Screen::Instance().DisplayMessage("Activeren lukt niet",
-                                    {reason,
-                                     "Nieuwe poging over " + std::to_string(delay_s / 60) + " min.",
-                                     "Opnieuw koppelen? Druk kort op de aan-knop en houd dan de knop bovenop 10 s ingedrukt."},
-                                    footer);
+                                    {reason, "Opnieuw koppelen? Druk op aan en houd dan de knop bovenop 10 s vast."},
+                                    "Over " + std::to_string(delay_s / 60) + " min (" + std::to_string(status) + ")"); // next attempt (status)
 #endif // M5STACK_COREINK
 
 #ifdef M5STACK_COREINK
