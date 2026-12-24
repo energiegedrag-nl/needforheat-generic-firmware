@@ -270,11 +270,11 @@ namespace PhoneList
 
 	/**
 	 * Devices meet at a fixed time after the start of a measurement round, on the clock they all have: one with a CO2
-	 * sensor finishes its upload some 12 s after one without, so right after their own uploads they would keep missing
-	 * each other. With power from outside in every round. On battery waiting costs energy, so only in one upload round
+	 * sensor finishes its upload some 12 s after one without (once 51 s, seen on 24-12-2026), so right after their own
+	 * uploads they would keep missing each other. With power from outside in every round. On battery waiting costs energy, so only in one upload round
 	 * per 12 hours: the uploads are 3 hours apart, so one of them falls in the first 3 of every 12 hours (UTC).
 	 */
-	constexpr int64_t MEET_AT_S = 30;
+	constexpr int64_t MEET_AT_S = 60;
 	constexpr int64_t MEET_FOR_S = 5;
 
 	/** Seconds from now until the devices meet in this round; -1: not in this round, or it is too late. */
