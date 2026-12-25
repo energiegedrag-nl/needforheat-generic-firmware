@@ -304,18 +304,25 @@ namespace OTAFirmwareUpdater
         auto appDescription = esp_app_get_description();
         LogFirmwareToBackend("booted_fw", appDescription->version);
 
-        // TODO: Other checks can be added here, but if this function is called after any other tasks have started,
-        // this point will not have been reached if one of those tasks crashed the ESP32.
+        // Not confirmed here: until 26-12-2026 this start-up check marked the new version valid at once, so a version
+        // that crashed later in its first round was kept. ConfirmUpdate() does it at the end of the first round.
+    }
 
-        // If everything works call esp_ota_mark_app_valid_cancel_rollback().
-        // If not, call esp_ota_mark_app_invalid_rollback_and_reboot().
+    void ConfirmUpdate()
+    {
+        static bool s_confirmed = false; // once per start
+        if (s_confirmed)
+            return;
+        s_confirmed = true;
 
-        err = esp_ota_mark_app_valid_cancel_rollback();
+        esp_ota_img_states_t state;
+        if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY)
+            return;
+
+        auto err = esp_ota_mark_app_valid_cancel_rollback();
         if (Error::CheckAppendName(err, TAG, "An error occured when cancelling rollback"))
-        {
-            // If marking valid fails, mark invalid.
             esp_ota_mark_app_invalid_rollback_and_reboot();
-        }
+        ESP_LOGI(TAG, "The new version finished a round: it stays.");
     }
 
     void LogFirmwareToBackend(const std::string propertyName, const std::string &version)

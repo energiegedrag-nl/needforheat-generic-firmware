@@ -142,6 +142,7 @@ namespace GenericESP32Firmware
         static std::string s_deviceTypeName;
         static std::string s_shortName; // for people, e.g. "Woonkamer"; empty: none set
         constexpr const char *NVS_KEY_ROOM = "room";
+        constexpr const char *NVS_KEY_WIFI_RESET = "wifi_reset"; // a Wi-Fi reset has started and is not finished yet
 
 #ifdef M5STACK_COREINK
         // Pre-provisioning action (SetPreProvisioningAction).
@@ -1525,6 +1526,34 @@ namespace GenericESP32Firmware
             ControlPanel::initialzeButtons();
 #endif // CONFIG_NFH_PRESENCE_DETECTION
         }
+
+        /** The part of a Wi-Fi reset that does not need Wi-Fi to be initialised. */
+        void ForgetActivation()
+        {
+            auto err = NVS::Erase(NVS_NAMESPACE, "bearer");
+            Error::CheckAppendName(err, TAG, "An error occured when erasing bearer");
+
+            // Remove key so we do post provisioning steps.
+            NVS::Erase(NVS_NAMESPACE, "ppDone");
+            NVS::Erase(NVS_NAMESPACE, "act_fail");
+            NVS::Erase(NVS_NAMESPACE, NVS_KEY_ROOM); // perhaps another home
+        }
+
+        /** The other part: forget the network. Fails before esp_wifi_init(). */
+        bool ForgetNetwork()
+        {
+            auto err = esp_wifi_restore();
+            if (Error::CheckAppendName(err, TAG, "An error occured when forgetting the Wi-Fi network"))
+                return false;
+            NVS::Erase(NVS_NAMESPACE, NVS_KEY_WIFI_RESET);
+            return true;
+        }
+
+        bool WirelessResetPending()
+        {
+            int32_t pending = 0;
+            return NVS::Get(NVS_NAMESPACE, NVS_KEY_WIFI_RESET, pending) == ESP_OK && pending != 0;
+        }
     } // namespace
 
     void SetShortName(const std::string &shortName)
@@ -1571,6 +1600,13 @@ namespace GenericESP32Firmware
         ESP_LOGD(TAG, "Initializing Generic ESP32 Firmware, Version: %s", esp_app_get_description()->version);
         RoundTrace::Begin();
 
+        const bool finishWirelessReset = WirelessResetPending();
+        if (finishWirelessReset)
+        {
+            ESP_LOGW(TAG, "The last Wi-Fi reset did not finish: finishing it.");
+            ForgetActivation(); // the network follows once Wi-Fi is initialised
+        }
+
         InitializeTimezone("UTC");
 
 #ifdef M5STACK_COREINK
@@ -1598,6 +1634,12 @@ namespace GenericESP32Firmware
             }
             RoundTrace::ArmWatchdog(START_WATCHDOG_S);
         }
+        else
+        {
+            // Not paired: drop the alarm of a round before the Wi-Fi reset. It switched a module on again that had
+            // switched itself off because nobody paired it. The wait between activation tries sets its own.
+            rtc_disable_alarm();
+        }
 
         // A start by hand of a paired module opens the menu, not a round: on USB turning the wheel up or down, which
         // wakes it from its sleep between rounds, on battery the power button that switches it on (off between rounds). Before
@@ -1621,6 +1663,12 @@ namespace GenericESP32Firmware
 
         auto err = InitializeWireless();
         Error::CheckAppendName(err, TAG, "An error occured inside GenericFirmware::<unnamed>::InitializeWireless()");
+
+        if (finishWirelessReset && ForgetNetwork())
+        {
+            RoundTrace::Mark(RoundTrace::Restarting);
+            esp_restart(); // once more, so everything starts without the old network
+        }
 
 #ifndef CONFIG_NFH_CUSTOM_GPIO
         err = InitializeGPIO();
@@ -1753,20 +1801,20 @@ namespace GenericESP32Firmware
 
     void ResetWireless()
     {
+        // First of all a note in NVS. A round that ends (and on battery switches the module off) or a choice in the menu
+        // before Wi-Fi was initialised could stop the reset halfway: activation gone, network still there. The module
+        // then did not show its QR code but tried to activate with a new secret, which the server refuses. With the note
+        // the next start finishes the reset (Initialize).
+        NVS::Set(NVS_NAMESPACE, NVS_KEY_WIFI_RESET, static_cast<int32_t>(1));
+
         // Blink LED if it is set.
         // When CONFIG_NFH_CUSTOM_GPIO is used, the default value will be GPIO_NUM_MAX.
         if (s_wifiResetLED != GPIO_NUM_MAX)
             BlinkLED(s_wifiResetLED, 5);
 
-        auto err = NVS::Erase(NVS_NAMESPACE, "bearer");
-        Error::CheckAppendName(err, TAG, "An error occured when erasing bearer");
-
-        // Remove key so we do post provisioning steps.
-        NVS::Erase(NVS_NAMESPACE, "ppDone");
-        NVS::Erase(NVS_NAMESPACE, "act_fail");
-        NVS::Erase(NVS_NAMESPACE, NVS_KEY_ROOM); // perhaps another home
-
-        esp_wifi_restore();
+        ForgetActivation();
+        ForgetNetwork();
+        RoundTrace::Mark(RoundTrace::Restarting);
         esp_restart();
     }
 

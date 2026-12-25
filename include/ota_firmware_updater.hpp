@@ -40,9 +40,16 @@ namespace OTAFirmwareUpdater
     void Check();
 
     /**
-     * Check if the booted firmware needs to be veriefied or rolled back.
+     * At boot: report the version when it was just installed, or that an update failed (the bootloader went back to the
+     * previous version).
      */
     void CheckUpdateFinishedSuccessfully();
+
+    /**
+     * Keep a version that was just installed. Called by the scheduler at the end of a round: a new version that crashes,
+     * hangs or restarts before that is replaced by the previous one at the next start. Does nothing otherwise.
+     */
+    void ConfirmUpdate();
 
     /**
      * Log firmware version to the NeedForHeat server.
