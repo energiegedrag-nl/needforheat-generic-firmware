@@ -50,7 +50,7 @@ Until December 2026 the flags were called `CONFIG_TWOMES_*` (NFH is short for Ne
 | `CONFIG_NFH_SERVER_HOSTNAME` | a built-in server of your own deployment, see [Which server](#which-server) |
 | `CONFIG_NFH_API_PREFIX` | API path prefix, default `"/v3"` |
 | `CONFIG_NFH_PRESENCE_DETECTION` | count registered smartphones over Bluetooth (see [Presence detection](../deploying/presence-detection.md)) |
-| `CONFIG_NFH_OTA_FIRMWARE_UPDATE` | check GitHub every 48 hours for a newer release of the device repository and install it |
+| `CONFIG_NFH_OTA_FIRMWARE_UPDATE` | check GitHub every 6 hours (on battery once a day) for a newer release of the device repository and install it |
 | `CONFIG_NFH_CUSTOM_GPIO` | your firmware configures buttons and LED itself (boards other than the CoreInk) |
 | `CONFIG_NFH_STRESS_TEST` | short intervals for stress tests; never in a release |
 | `CONFIG_NFH_QR_V1_JSON` | the old JSON provisioning QR code instead of v2, for old apps only |

@@ -28,6 +28,7 @@ namespace RoundTrace
         ExternalPower = 10, // CoreInk: still running after the power-off (USB): waiting for the next round
         AlarmNotSet = 11,   // CoreInk: the RTC alarm read back wrong twice before the power-off
         SwitchedOff = 12,   // CoreInk: switched off on purpose (power button, no pairing in time): not an early end
+        Restarting = 13,    // restarted on purpose after a round (firmware update) or from the menu: not an early end
         TaskTimeoutBase = 100,
         WatchdogBase = 200,
     };

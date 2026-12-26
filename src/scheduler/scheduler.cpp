@@ -15,6 +15,10 @@
 #include <util/delay.hpp>
 #include <util/round_trace.hpp>
 
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+#include <ota_firmware_updater.hpp>
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
+
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
 #endif // ESP32DEV
@@ -271,8 +275,14 @@ namespace Scheduler
 				if (bits & EVENT_REQUEST_RESTART)
 				{
 					ESP_LOGI(TAG, "Restart requested. Restarting now.");
+					RoundTrace::Mark(RoundTrace::Restarting); // after a firmware update: not reported as a round that broke off
 					esp_restart();
 				}
+
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+				// A new version is kept only after a whole round; not after a wait in which no task had to run.
+				OTAFirmwareUpdater::ConfirmUpdate();
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 
 				WaitUntilNextTaskTime();
 			}

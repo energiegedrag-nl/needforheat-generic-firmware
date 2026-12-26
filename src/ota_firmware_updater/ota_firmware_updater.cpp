@@ -18,6 +18,9 @@
 #include <util/format.hpp>
 #include <secure_upload.hpp>
 #include <scheduler.hpp>
+#ifdef M5STACK_COREINK
+#include <specific_m5coreink/battery_voltage.hpp>
+#endif // M5STACK_COREINK
 #include <measurements.hpp>
 
 #include <esp_log.h>
@@ -43,10 +46,13 @@
 #define MAX_INSTALL_TRIES 10
 #ifdef CONFIG_NFH_OTA_CHECK_EVERY_ROUND // for a test
 #define CHECK_INTERVAL_S 0
+#define CHECK_INTERVAL_BATTERY_S 0
 #else
 #define CHECK_INTERVAL_S (6 * 60 * 60) // GitHub allows 60 requests per hour per home
+#define CHECK_INTERVAL_BATTERY_S (23 * 60 * 60) // once a day, at an upload moment (every 3 hours)
 #endif
 #define OTA_RECEIVE_TIMEOUT_MS 10000 // 10 seconds
+#define MIN_BATTERY_V 3.75           // resting; well above the switch-off at 3.60 to 3.65 V
 
 namespace OTAFirmwareUpdater
 {
@@ -175,18 +181,35 @@ namespace OTAFirmwareUpdater
         vTaskDelete(nullptr);
     }
 
+    namespace
+    {
+        /**
+         * Enough charge for a download on battery? About 2 MB with Wi-Fi on for a minute or so: roughly 2 mAh (estimate),
+         * as much as an hour of measuring. Stopped halfway it does no harm, the running version stays.
+         */
+        bool BatteryAllowsUpdate()
+        {
+#ifdef M5STACK_COREINK
+            BatteryMonitor::Reading reading;
+            return M5CoreInkSpecific::GetBatteryReading(reading) && reading.voltage >= MIN_BATTERY_V;
+#else
+            return false;
+#endif // M5STACK_COREINK
+        }
+    } // namespace
+
     void CheckIfDue()
     {
-        // Only with power from outside: a download on battery costs as much as a day of measuring, and a half-empty
-        // battery could stop it halfway.
+        // On battery Wi-Fi is only on in upload rounds, so this never switches it on for an update.
         wifi_ap_record_t router = {};
-        if (updateCheckURL.empty() || !GenericESP32Firmware::HasExternalPower() || esp_wifi_sta_get_ap_info(&router) != ESP_OK)
+        const bool onBattery = !GenericESP32Firmware::HasExternalPower();
+        if (updateCheckURL.empty() || (onBattery && !BatteryAllowsUpdate()) || esp_wifi_sta_get_ap_info(&router) != ESP_OK)
             return;
         const int64_t now = time(nullptr);
         std::string stored;
         NVS::Get("nfh_storage", "ota_checked", stored);
         const int64_t last = std::strtoll(stored.c_str(), nullptr, 10);
-        if (now >= last && now - last < CHECK_INTERVAL_S)
+        if (now >= last && now - last < (onBattery ? CHECK_INTERVAL_BATTERY_S : CHECK_INTERVAL_S))
             return;
         // Before the check: a firmware that fails and rolls back must not try again at every start.
         if (NVS::Set("nfh_storage", "ota_checked", std::to_string(now)) != ESP_OK)
@@ -304,18 +327,25 @@ namespace OTAFirmwareUpdater
         auto appDescription = esp_app_get_description();
         LogFirmwareToBackend("booted_fw", appDescription->version);
 
-        // TODO: Other checks can be added here, but if this function is called after any other tasks have started,
-        // this point will not have been reached if one of those tasks crashed the ESP32.
+        // Not confirmed here: until 26-12-2026 this start-up check marked the new version valid at once, so a version
+        // that crashed later in its first round was kept. ConfirmUpdate() does it at the end of the first round.
+    }
 
-        // If everything works call esp_ota_mark_app_valid_cancel_rollback().
-        // If not, call esp_ota_mark_app_invalid_rollback_and_reboot().
+    void ConfirmUpdate()
+    {
+        static bool s_confirmed = false; // once per start
+        if (s_confirmed)
+            return;
+        s_confirmed = true;
 
-        err = esp_ota_mark_app_valid_cancel_rollback();
+        esp_ota_img_states_t state;
+        if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY)
+            return;
+
+        auto err = esp_ota_mark_app_valid_cancel_rollback();
         if (Error::CheckAppendName(err, TAG, "An error occured when cancelling rollback"))
-        {
-            // If marking valid fails, mark invalid.
             esp_ota_mark_app_invalid_rollback_and_reboot();
-        }
+        ESP_LOGI(TAG, "The new version finished a round: it stays.");
     }
 
     void LogFirmwareToBackend(const std::string propertyName, const std::string &version)

@@ -29,8 +29,8 @@ namespace OTAFirmwareUpdater
     void OTAFirmwareUpdaterTask(void *pvParams);
 
     /**
-     * Check for a new version and install it, at most once per 6 hours and only with power from outside. Waits until
-     * that is done; call it at the end of a round, while Wi-Fi is on.
+     * Check for a new version and install it, at most once per 6 hours; on battery once a day, when it is charged
+     * well enough. Waits until that is done; call it at the end of a round, while Wi-Fi is on.
      */
     void CheckIfDue();
 
@@ -40,9 +40,16 @@ namespace OTAFirmwareUpdater
     void Check();
 
     /**
-     * Check if the booted firmware needs to be veriefied or rolled back.
+     * At boot: report the version when it was just installed, or that an update failed (the bootloader went back to the
+     * previous version).
      */
     void CheckUpdateFinishedSuccessfully();
+
+    /**
+     * Keep a version that was just installed. Called by the scheduler at the end of a round: a new version that crashes,
+     * hangs or restarts before that is replaced by the previous one at the next start. Does nothing otherwise.
+     */
+    void ConfirmUpdate();
 
     /**
      * Log firmware version to the NeedForHeat server.
