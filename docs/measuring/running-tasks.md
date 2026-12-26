@@ -12,7 +12,7 @@ The [scheduler](scheduling.md) runs *tasks*. The library brings generic tasks; y
 | Battery voltage (CoreInk only) | 10 minutes | `battery_voltage__V`, `battery_soc__0` and, on battery, `battery_remaining__h`; with a BatteryBASE also `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` |
 | Time sync (CoreInk only) | 24 hours | sets the clock and the real-time clock chip over NTP |
 | Presence detection (if enabled) | 10 minutes | `occupancy__p` and `onboarded__p`, see [Presence detection](../deploying/presence-detection.md) |
-| OTA firmware update (if enabled) | 48 hours | checks the device repository's latest GitHub release and installs a newer version; reports `new_fw` |
+| OTA firmware update (if enabled) | 6 hours; on battery once a day, above 3.75 V | checks the device repository's latest GitHub release and installs a newer version; reports `new_fw` |
 | Upload | its own [run condition](scheduling.md#run-conditions) | sends the queue to the server, after all other tasks of the round; see [Uploading](uploading.md) |
 
 Besides these tasks the library itself adds, at the right moments:
