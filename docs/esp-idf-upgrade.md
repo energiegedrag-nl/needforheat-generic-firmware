@@ -7,7 +7,7 @@ Status: plan (29-11-2026). Tracked in [TODO.md](../TODO.md#idf).
 All NeedForHeat firmware is built with PlatformIO `espressif32@3.2.0`, which is ESP-IDF 4.2 from 2020. ESP-IDF 4.2 has been
 out of support for years: it gets no security fixes, cannot join WPA3-only networks (no PMF support for WPA3-SAE in our
 configuration), and has trouble with some Wi-Fi 6 routers and phone hotspots. At least one participant dropped out
-because of this. It also blocks [WPA3 in the app](https://github.com/energiegedrag-nl/needforheat-gearup-app/blob/main/TODO.md#wpa3),
+because of this. It also blocks WPA3 in the app,
 the certificate bundle and current versions of the display and Bluetooth libraries.
 
 ## Target version
@@ -93,8 +93,8 @@ with real measurements next to a device on the old firmware.
 ### Phase 5: release
 
 1. Generic library v4.0.0 (major: breaking for device firmware).
-2. Device firmware releases; flash station and firmware mirror list them; app accepts WPA3-only networks for devices
-   that report a new enough firmware version (→ [wpa3](https://github.com/energiegedrag-nl/needforheat-gearup-app/blob/main/TODO.md#wpa3)).
+2. Device firmware releases; flash station and firmware mirror list them; app accepts WPA3-only networks (done:
+   tested on 29-12-2026 with an Android hotspot on WPA2, WPA2/WPA3 and WPA3 only).
 3. Update the docs (`docs/starting/prerequisites.md`, `docs/releasing/building.md`).
 
 ### Phase 6 (later): ESP-IDF 6.0
