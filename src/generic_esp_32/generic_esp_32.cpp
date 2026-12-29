@@ -1439,12 +1439,12 @@ namespace GenericESP32Firmware
                 esp_netif_get_ip_info(netif, &ip);
             char phone[16] = {};
             esp_ip4addr_ntoa(&ip.gw, phone, sizeof(phone));
-            for (int round = 1; round <= 2; round++)
+            for (int round = 1; round <= 1; round++)
             {
                 ESP_LOGW(TAG, "NETTEST ==== loss, round %d", round);
                 NetTestLoss("phone", phone, 53, 64);
                 NetTestUdpLoss("phone", phone, 64);
-                for (int ttl : {64, 128, 65, 255})
+                for (int ttl : {64})
                 {
                     NetTestLoss("cloudflare", "1.1.1.1", 443, ttl);
                     NetTestUdpLoss("cloudflare", "1.1.1.1", ttl);
@@ -2641,7 +2641,6 @@ namespace GenericESP32Firmware
         config.method = HTTP_METHOD_POST;
         config.transport_type = HTTP_TRANSPORT_OVER_SSL;
         config.is_async = false;
-        config.timeout_ms = 60000; // test branch: 5 s by default
 
         headersSend["accept"] = "*/*";
         headersSend["Content-Type"] = "application/json";
