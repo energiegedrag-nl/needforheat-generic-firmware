@@ -64,7 +64,8 @@ See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-f
 * provisioning over Bluetooth Low Energy with the NeedForHeat app; provisioning QR code v2 (`NFH:` + Base32, CRC-8, 64-bit proof of possession);
 * choice of test or production server during provisioning (endpoint `nfh-config`, only host names from the built-in list), so one build serves both;
 * NTP time synchronisation; implausible clock or NTP times are not used;
-* uploads over TLS, checked against the ISRG Root X1 certificate;
+* uploads over TLS, checked against the common root certificates of the ESP-IDF certificate bundle;
+* home networks with WPA2, WPA2/WPA3 or only WPA3, and phone hotspots;
 * no restart when Wi-Fi or the server is unreachable: measurements are kept and sent later; Wi-Fi is retried with growing pauses; when activation keeps failing the device forgets the Wi-Fi network and shows its QR code again;
 * presence detection by Bluetooth name requests to registered smartphones;
 * on the M5Stack CoreInk:
@@ -80,7 +81,8 @@ See the [documentation](https://energiegedrag-nl.github.io/needforheat-generic-f
 * persistent buffering of measurements on flash (partition `nfhbuf`), surviving power loss;
 * on battery, uploads at the clock times of an upload interval (default every 3 hours), with retries after 1, 2, 4, 8 … rounds after a failure and thinning of a filling buffer; the device reports its intervals;
 * M5Stack BatteryBASE support: the firmware starts and stops the charge of the CoreInk's LiPo from the AAA cells, estimates what the cells have left (kind of cells from their resting voltage, charge counted from the measured current) and adds it to the hours left;
-* Over-the-Air (OTA) firmware updates.
+* Over-the-Air (OTA) firmware updates: the device fetches a new release over Wi-Fi by itself, and goes back to the previous version when the new one does not finish a round;
+* several devices in one home: the room chosen in the app is on the screen, and the devices share their list of registered smartphones without sending it to the server.
 
 **To-Do:** see [TODO.md](TODO.md).
 
