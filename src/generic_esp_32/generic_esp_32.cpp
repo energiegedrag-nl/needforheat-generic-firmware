@@ -361,6 +361,7 @@ namespace GenericESP32Firmware
             // Buzz the buzzer 1000ms to signal power off.
             Buzzer::Buzz(1000);
 
+            Screen::Instance().NextImageStays();
             auto bearer = GetBearer();
             if (!bearer.empty())
             {

@@ -171,6 +171,7 @@ namespace M5StackCoreInk
     {
         ESP_LOGW(TAG, "Battery empty: switching off until USB or the power button.");
         rtc_disable_alarm(); // the safety alarm of this start
+        Screen::Instance().NextImageStays();
         Screen::Instance().DisplayMessage(
             "Batterij leeg",
             M5CoreInkSpecific::BatteryBaseDriver::GetStatus().present

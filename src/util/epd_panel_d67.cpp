@@ -26,7 +26,10 @@ namespace
 	constexpr uint8_t PREVIOUS_BYPASSED = 0x40;
 	// CMD_UPDATE_CONTROL_2: clock and analog on, read the temperature, waveform, show.
 	constexpr uint8_t SHOW_FULL = 0xF7; // display mode 1 (flashes), then analog and clock off
-	constexpr uint8_t SHOW_FAST = 0xFC; // display mode 2 (drives the differences only)
+	// Display mode 2 (drives the differences only), then analog and clock off, as in SHOW_FULL. Not 0xFC, which leaves
+	// the high voltage on: setSleep() of LovyanGFX does not switch it off (it writes 0x22, but no 0x20 to carry it
+	// out), so the power was cut with the voltage still on the panel and the image turned grey (29-12-2026).
+	constexpr uint8_t SHOW_FAST = 0xFF;
 	constexpr uint8_t BORDER_FULL = 0x05;
 	constexpr uint8_t BORDER_KEEP = 0x80;
 

@@ -42,6 +42,12 @@ int main()
 	s.fastRefreshes = FAST_LIMIT;
 	Check(!Fast(s), "new panel: a full one after the limit");
 
+	s = {};
+	s.calmPanel = true;
+	s.sameLayout = true;
+	s.lasting = true;
+	Check(!Fast(s), "an image that stays while the module is off is a full one");
+
 	std::printf("refresh_policy_test: %s\n", failures ? "FAILED" : "ok");
 	return failures ? 1 : 0;
 }
