@@ -1336,95 +1336,99 @@ namespace GenericESP32Firmware
         }
 
         // ---- Diagnosis of a hotspot over which the server cannot be reached (test branch only, not for main). ----
-        void NetTestConnect(const char *name, const sockaddr_in &to, uint32_t timeout_ms)
+        // One SYN each (lwIP repeats it after 1.5 s only): how many are answered, with this TTL.
+        void NetTestLoss(const char *name, const char *ip, uint16_t port, int ttl)
         {
-            char ip[16] = {};
-            inet_ntoa_r(to.sin_addr, ip, sizeof(ip));
-            const int64_t start = esp_timer_get_time();
-            const int sock = socket(AF_INET, SOCK_STREAM, 0);
-            if (sock < 0)
+            constexpr int TRIES = 12;
+            int answered = 0;
+            std::string times;
+            for (int i = 0; i < TRIES; i++)
             {
-                ESP_LOGW(TAG, "NETTEST tcp %s: no socket, errno %d", name, errno);
-                return;
-            }
-            fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
-            int result = connect(sock, reinterpret_cast<const sockaddr *>(&to), sizeof(to));
-            int error = result == 0 ? 0 : errno;
-            if (error == EINPROGRESS)
-            {
+                sockaddr_in to = {};
+                to.sin_family = AF_INET;
+                to.sin_addr.s_addr = inet_addr(ip);
+                to.sin_port = htons(port);
+                const int sock = socket(AF_INET, SOCK_STREAM, 0);
+                if (sock < 0)
+                    break;
+                setsockopt(sock, IPPROTO_IP, IP_TTL, &ttl, sizeof(ttl));
+                fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
+                const int64_t start = esp_timer_get_time();
+                connect(sock, reinterpret_cast<const sockaddr *>(&to), sizeof(to));
                 fd_set writable;
                 FD_ZERO(&writable);
                 FD_SET(sock, &writable);
-                timeval tv = {static_cast<time_t>(timeout_ms / 1000), 0};
-                if (select(sock + 1, nullptr, &writable, nullptr, &tv) <= 0)
-                    error = ETIMEDOUT;
-                else
-                {
-                    socklen_t length = sizeof(error);
+                timeval tv = {1, 0};
+                int error = ETIMEDOUT;
+                socklen_t length = sizeof(error);
+                if (select(sock + 1, nullptr, &writable, nullptr, &tv) > 0)
                     getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &length);
-                }
-            }
-            ESP_LOGW(TAG, "NETTEST tcp %s %s:%u: %s (errno %d) after %d ms", name, ip, ntohs(to.sin_port),
-                     error == 0 ? "OK" : "FAILED", error, static_cast<int>((esp_timer_get_time() - start) / 1000));
-            close(sock);
-        }
-
-        void NetTestHost(const char *host, uint32_t timeout_ms)
-        {
-            const int64_t start = esp_timer_get_time();
-            addrinfo hints = {};
-            hints.ai_family = AF_INET;
-            hints.ai_socktype = SOCK_STREAM;
-            addrinfo *found = nullptr;
-            const int result = getaddrinfo(host, "443", &hints, &found);
-            ESP_LOGW(TAG, "NETTEST dns %s: %d after %d ms", host, result, static_cast<int>((esp_timer_get_time() - start) / 1000));
-            if (result != 0 || found == nullptr)
-                return;
-            const sockaddr_in to = *reinterpret_cast<sockaddr_in *>(found->ai_addr);
-            freeaddrinfo(found);
-            NetTestConnect(host, to, timeout_ms);
-        }
-
-        void NetTestRound(const char *title, uint32_t timeout_ms)
-        {
-            wifi_ps_type_t ps = WIFI_PS_NONE;
-            esp_wifi_get_ps(&ps);
-            wifi_ap_record_t ap = {};
-            esp_wifi_sta_get_ap_info(&ap);
-            ESP_LOGW(TAG, "NETTEST ==== %s: power save %d, rssi %d, channel %d", title, static_cast<int>(ps), ap.rssi, ap.primary);
-            auto netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-            esp_netif_ip_info_t ip = {};
-            if (netif != nullptr)
-            {
-                esp_netif_get_ip_info(netif, &ip);
-                for (auto type : {ESP_NETIF_DNS_MAIN, ESP_NETIF_DNS_BACKUP})
+                if (error == 0)
                 {
-                    esp_netif_dns_info_t dns = {};
-                    esp_netif_get_dns_info(netif, type, &dns);
-                    ESP_LOGW(TAG, "NETTEST dns server %d: type %d " IPSTR, static_cast<int>(type), dns.ip.type, IP2STR(&dns.ip.u_addr.ip4));
+                    answered++;
+                    times += " " + std::to_string((esp_timer_get_time() - start) / 1000);
                 }
+                else
+                    times += " -";
+                const linger hard = {1, 0};
+                setsockopt(sock, SOL_SOCKET, SO_LINGER, &hard, sizeof(hard));
+                close(sock);
+                vTaskDelay(Delay::MilliSeconds(50));
             }
-            sockaddr_in to = {};
-            to.sin_family = AF_INET;
-            to.sin_addr.s_addr = ip.gw.addr;
-            to.sin_port = htons(53);
-            NetTestConnect("phone", to, timeout_ms);
-            to.sin_addr.s_addr = inet_addr("1.1.1.1");
-            to.sin_port = htons(443);
-            NetTestConnect("cloudflare", to, timeout_ms);
-            NetTestHost("www.google.com", timeout_ms);
-            NetTestHost("api.energiegedrag.nl", timeout_ms);
+            ESP_LOGW(TAG, "NETTEST tcp %s ttl %d: %d of %d answered, ms:%s", name, ttl, answered, TRIES, times.c_str());
+        }
+
+        // The same with a DNS question over UDP.
+        void NetTestUdpLoss(const char *name, const char *ip, int ttl)
+        {
+            constexpr int TRIES = 12;
+            uint8_t question[] = {0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 6, 'g', 'o', 'o', 'g', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
+            int answered = 0;
+            for (int i = 0; i < TRIES; i++)
+            {
+                sockaddr_in to = {};
+                to.sin_family = AF_INET;
+                to.sin_addr.s_addr = inet_addr(ip);
+                to.sin_port = htons(53);
+                const int sock = socket(AF_INET, SOCK_DGRAM, 0);
+                if (sock < 0)
+                    break;
+                setsockopt(sock, IPPROTO_IP, IP_TTL, &ttl, sizeof(ttl));
+                timeval tv = {1, 0};
+                setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+                question[1] = i + 1;
+                sendto(sock, question, sizeof(question), 0, reinterpret_cast<const sockaddr *>(&to), sizeof(to));
+                uint8_t answer[256];
+                if (recv(sock, answer, sizeof(answer), 0) > 0)
+                    answered++;
+                close(sock);
+                vTaskDelay(Delay::MilliSeconds(50));
+            }
+            ESP_LOGW(TAG, "NETTEST udp %s ttl %d: %d of %d answered", name, ttl, answered, TRIES);
         }
 
         void NetTest()
         {
-            NetTestRound("as in the release, 5 s", 5000);
-            NetTestRound("again, 15 s", 15000);
-            esp_wifi_set_ps(WIFI_PS_NONE);
-            vTaskDelay(Delay::MilliSeconds(500));
-            NetTestRound("no power save, 15 s", 15000);
-            NetTestRound("no power save, again", 15000);
-            ESP_LOGW(TAG, "NETTEST ==== done; activating without power save");
+            auto netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+            esp_netif_ip_info_t ip = {};
+            if (netif != nullptr)
+                esp_netif_get_ip_info(netif, &ip);
+            char phone[16] = {};
+            esp_ip4addr_ntoa(&ip.gw, phone, sizeof(phone));
+            for (int round = 1; round <= 2; round++)
+            {
+                ESP_LOGW(TAG, "NETTEST ==== loss, round %d", round);
+                NetTestLoss("phone", phone, 53, 64);
+                NetTestUdpLoss("phone", phone, 64);
+                for (int ttl : {64, 128, 65, 255})
+                {
+                    NetTestLoss("cloudflare", "1.1.1.1", 443, ttl);
+                    NetTestUdpLoss("cloudflare", "1.1.1.1", ttl);
+                }
+                NetTestLoss("server", "45.83.240.105", 443, 64);
+                NetTestLoss("server", "45.83.240.105", 443, 128);
+            }
+            ESP_LOGW(TAG, "NETTEST ==== done; activating");
         }
 
         /**
@@ -2613,7 +2617,7 @@ namespace GenericESP32Firmware
         config.method = HTTP_METHOD_POST;
         config.transport_type = HTTP_TRANSPORT_OVER_SSL;
         config.is_async = false;
-        config.timeout_ms = 15000; // test branch: 5 s by default
+        config.timeout_ms = 60000; // test branch: 5 s by default
 
         headersSend["accept"] = "*/*";
         headersSend["Content-Type"] = "application/json";
