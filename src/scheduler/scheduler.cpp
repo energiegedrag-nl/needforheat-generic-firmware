@@ -15,6 +15,10 @@
 #include <util/delay.hpp>
 #include <util/round_trace.hpp>
 
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+#include <ota_firmware_updater.hpp>
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
+
 #ifdef ESP32DEV
 #include "platform_esp32_dev.hpp"
 #endif // ESP32DEV
@@ -115,12 +119,21 @@ namespace Scheduler
 			return bits;
 		}
 
+		bool (*s_hasPower)() = nullptr; // see SetPowerCheck
+
+		/** The interval of a task that applies now (see SetIntervalWithPower). */
+		time_t IntervalNow(const Task &task)
+		{
+			const time_t withPower = static_cast<time_t>(task.intervalWithPower_s);
+			return withPower > 0 && s_hasPower != nullptr && s_hasPower() ? withPower : static_cast<time_t>(task.interval_s);
+		}
+
 		/** Whether a task runs in the round at roundTime: its run condition, else its interval. */
 		bool TaskDue(const Task &task, time_t roundTime)
 		{
 			if (task.runsThisRound != nullptr)
 				return task.runsThisRound(roundTime);
-			return roundTime % static_cast<time_t>(task.interval_s) == 0;
+			return roundTime % IntervalNow(task) == 0;
 		}
 
 		/**
@@ -139,7 +152,8 @@ namespace Scheduler
 				if (task.runsThisRound != nullptr)
 					continue; // runs in rounds of the other tasks
 				// Calculate the next time this this task has to run.
-				time_t nextTaskTime_s = (currentTaskTime_s / (time_t)task.interval_s + 1) * (time_t)task.interval_s;
+				const time_t interval_s = IntervalNow(task);
+				time_t nextTaskTime_s = (currentTaskTime_s / interval_s + 1) * interval_s;
 				nextTaskTimes_s.push_back(nextTaskTime_s);
 			}
 
@@ -261,8 +275,14 @@ namespace Scheduler
 				if (bits & EVENT_REQUEST_RESTART)
 				{
 					ESP_LOGI(TAG, "Restart requested. Restarting now.");
+					RoundTrace::Mark(RoundTrace::Restarting); // after a firmware update: not reported as a round that broke off
 					esp_restart();
 				}
+
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+				// A new version is kept only after a whole round; not after a wait in which no task had to run.
+				OTAFirmwareUpdater::ConfirmUpdate();
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 
 				WaitUntilNextTaskTime();
 			}
@@ -318,6 +338,18 @@ namespace Scheduler
 			task->runsThisRound = runsThisRound;
 	}
 
+	void SetIntervalWithPower(const std::string &name, Interval interval_s)
+	{
+		auto task = GetTask(name);
+		if (task != nullptr)
+			task->intervalWithPower_s = interval_s;
+	}
+
+	void SetPowerCheck(bool (*hasPower)())
+	{
+		s_hasPower = hasPower;
+	}
+
 	bool RunsThisRound(const std::string &name, time_t roundTime)
 	{
 		for (const auto &task : s_tasks)
@@ -330,8 +362,8 @@ namespace Scheduler
 	{
 		time_t shortest = 0;
 		for (const auto &task : s_tasks)
-			if (task.runsThisRound == nullptr && (shortest == 0 || static_cast<time_t>(task.interval_s) < shortest))
-				shortest = static_cast<time_t>(task.interval_s);
+			if (task.runsThisRound == nullptr && (shortest == 0 || IntervalNow(task) < shortest))
+				shortest = IntervalNow(task);
 		return shortest > 0 ? shortest : static_cast<time_t>(Interval::MINUTES_10);
 	}
 
@@ -477,5 +509,20 @@ namespace Scheduler
 	bool DelayOrRunNow(TickType_t ticks)
 	{
 		return xSemaphoreTake(s_runNowSignal, ticks) == pdTRUE;
+	}
+
+	namespace
+	{
+		BeforePowerOffHook s_beforePowerOff = nullptr;
+	}
+
+	void SetBeforePowerOff(BeforePowerOffHook hook)
+	{
+		s_beforePowerOff = hook;
+	}
+
+	bool RunBeforePowerOff(time_t nextRound)
+	{
+		return s_beforePowerOff != nullptr && s_beforePowerOff(nextRound);
 	}
 } // namespace Scheduler

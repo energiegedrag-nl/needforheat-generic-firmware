@@ -48,12 +48,12 @@ public:
 		std::string date;										// e.g. "wo 18 nov" (not a clock: the screen does not refresh every minute); empty: not shown
 		bool wifiConnected = true;
 		std::string badge;										// e.g. "TEST" for a test server; empty: none
-		std::string device;										// not shown on the overview (since 18-11); kept for callers
+		std::string device;										// the room, e.g. "Slaapkamer 2", right of the main label; empty: none. Filled in by DisplayStatus
 		int battery = -1;										// header icon: 0..4 bars, 5 USB power, 6 BatteryBASE charging; -1 none
 		std::string bigLabel;									// e.g. "CO₂" (subscript digits allowed)
 		std::string bigValue;									// e.g. "612"
 		std::string bigUnit;									// e.g. "ppm": smaller, right after the value
-		std::vector<std::pair<std::string, std::string>> tiles; // label or "icon:<name>" (e.g. icon:temperature), value (at most 3)
+		std::vector<std::pair<std::string, std::string>> tiles; // label or "icon:<name>" (e.g. icon:temperature), value (at most 3); one tile without a value: its label is a line of advice, wrapped over the width
 		std::string footerLeft;									// e.g. "verstuurd 14:10"
 		std::string footerRight;								// e.g. "info"
 	};
@@ -84,7 +84,9 @@ public:
 	std::string DrawBlank();
 	std::string DrawQR(const std::string &payload, int padding, const std::string &text);
 	std::string DrawProvisioningQR(const std::string &payload, const std::string &deviceName,
-								   const std::string &displayName, const std::string &version, bool poweredOn = true);
+								   const std::string &displayName, const std::string &version);
+	/** Not paired and switched off: a link to the manual and the app instead of the (secret) pairing code. */
+	std::string DrawSwitchedOffQR(const std::string &url, const std::string &displayName, const std::string &version);
 	std::string DrawSteps(const std::string &title, const std::string &titleRight, const std::vector<Step> &steps,
 						  const std::string &message, const std::string &footer);
 	std::string DrawMessage(const std::string &title, const std::vector<std::string> &paragraphs,
@@ -93,6 +95,9 @@ public:
 	std::string DrawMenu(const std::vector<std::string> &lines, int highlightedLine);
 
 private:
+	/** Header with name and version, QR code of PROVISIONING_QR_SIZE and a caption; the caller adds the footer. */
+	void DrawDeviceQR(const std::string &payload, const std::string &caption, const std::string &displayName,
+					  const std::string &version);
 	void Begin();
 	void Header(const std::string &left, const std::string &right, int leftIndent = 0, const std::string &badge = "",
 				int battery = -1);

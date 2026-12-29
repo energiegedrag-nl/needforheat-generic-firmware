@@ -49,14 +49,18 @@ namespace M5CoreInkSpecific
         /** The latest status (present = false without a BatteryBASE). */
         Status GetStatus();
 
+        /** A BatteryBASE with cells in it (at the latest reading): the module then switches off at a higher voltage. */
+        bool CellsIn();
+
         /** Energy the cells can still put into the LiPo (J); -1 without a BatteryBASE or before its first reading. */
         double CellsLeft_J();
 
         /**
          * Measure again, count the charge delivered since the previous round, and add bbase_cells__V, bbase_charge__A,
          * bbase_starts, bbase_used__mAh, bbase_cells_type (1 NiMH, 2 alkaline) and, in a round whose FORCE gave no
-         * current, bbase_force_failed to the upload queue (only with a BatteryBASE).
+         * current, bbase_force_failed to the upload queue (only with a BatteryBASE). A charge that ran earlier in this boot
+         * and stopped marks the cells empty, unless on externalPower.
          */
-        void AddMeasurements();
+        void AddMeasurements(bool externalPower);
     } // namespace BatteryBaseDriver
 } // namespace M5CoreInkSpecific

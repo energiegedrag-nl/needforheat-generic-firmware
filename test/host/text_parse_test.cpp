@@ -91,7 +91,15 @@ int main()
 	Check(SemanticVersion("nonsense").String() == "v0.0.0", "SemanticVersion nonsense");
 	Check(SemanticVersion("v3.10.0") > SemanticVersion("v3.9.7"), "SemanticVersion 3.10.0 > 3.9.7");
 	Check(SemanticVersion("v4.0.0") > SemanticVersion("v3.99.99"), "SemanticVersion 4.0.0 > 3.99.99");
-	Check(SemanticVersion("v3.5.0") == SemanticVersion("3.5.0-rc1"), "SemanticVersion ignores the extra part");
+	Check(SemanticVersion("v3.5.0") > SemanticVersion("3.5.0-rc1"), "a release comes after its release candidate");
+	Check(SemanticVersion("v2.0.0-rc.36") > SemanticVersion("v2.0.0-rc.35"), "rc.36 > rc.35");
+	Check(SemanticVersion("v2.0.0-rc.10") > SemanticVersion("v2.0.0-rc.9"), "rc.10 > rc.9");
+	Check(!(SemanticVersion("v2.0.0-rc.35") > SemanticVersion("v2.0.0-rc.35")), "rc.35 is not newer than itself");
+	Check(SemanticVersion("v2.0.0-rc.35") == SemanticVersion("2.0.0-rc.35"), "the v does not matter");
+	Check(SemanticVersion("v2.0.0-rc.35") > SemanticVersion("v1.2.0"), "2.0.0-rc.35 > 1.2.0");
+	Check(SemanticVersion("v2.0.0-rc.1.1") > SemanticVersion("v2.0.0-rc.1"), "more parts come later");
+	Check(!SemanticVersion("ba72868").IsValid() && SemanticVersion("v2.0.0-rc.35").IsValid(), "SemanticVersion valid");
+	Check(SemanticVersion("v2.0.0-rc.35").IsPreRelease() && !SemanticVersion("v2.0.0").IsPreRelease(), "pre-release");
 	SemanticVersion version("v1.5.23-rc1");
 	Check(std::string(version.CString()) == "v1.5.23-rc1", "SemanticVersion CString");
 

@@ -1,5 +1,6 @@
 #include "presence_detection.hpp"
 #include "control_panel.hpp"
+#include <phone_sync.hpp>
 
 #include <cstdlib>
 #include <vector>
@@ -8,6 +9,7 @@
 #include <string>
 
 #include <esp_log.h>
+#include <esp_random.h>
 #include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_gatt_common_api.h>
@@ -242,22 +244,63 @@ namespace PresenceDetection
 			return ESP_OK;
 		}
 
+#ifndef CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
+		/** Ask one smartphone its name and wait for the answer or the timeout; whether it answered. */
+		esp_err_t AskName(MACAddress &macAddress, bool &answered)
+		{
+			const int before = s_responseCount;
+			xEventGroupClearBits(s_events, EVENT_RESPONSE_RECEIVED);
+			auto err = esp_bt_gap_read_remote_name(macAddress);
+			if (Error::CheckAppendName(err, TAG, "An error occured when sending BT name request"))
+				return err;
+			xEventGroupWaitBits(s_events, EVENT_RESPONSE_RECEIVED, pdTRUE, pdTRUE, Delay::MilliSeconds(RESPONSE_MAX_WAIT_MS));
+			answered = s_responseCount > before;
+			return ESP_OK;
+		}
+#endif // CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
+
 		/**
 		 * Send BT name requests to all addresses in s_macAddresses.
+		 *
+		 * More devices in one home look for the same smartphones at the same moment, and a smartphone may answer only one
+		 * of them. So each scan starts at a random place in the list, and when fewer smartphones answer than in the scan
+		 * before, the missed ones are asked once more. That costs energy only in the round in which someone leaves.
 		 */
 		esp_err_t SendNameRequests()
 		{
+#ifdef CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
 			for (auto &macAddress : s_macAddresses)
 			{
 				auto err = esp_bt_gap_read_remote_name(macAddress);
 				if (Error::CheckAppendName(err, TAG, "An error occured when sending BT name request"))
 					return err;
-
-#ifndef CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
-				// Wait for the current name request to respond or timeout.
-				xEventGroupWaitBits(s_events, EVENT_RESPONSE_RECEIVED, pdTRUE, pdTRUE, Delay::MilliSeconds(RESPONSE_MAX_WAIT_MS));
-#endif // CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
 			}
+#else
+			const size_t count = s_macAddresses.size();
+			const size_t first = count > 0 ? esp_random() % count : 0;
+			std::vector<size_t> missed;
+			for (size_t i = 0; i < count; i++)
+			{
+				const size_t index = (first + i) % count;
+				bool answered = false;
+				if (auto err = AskName(s_macAddresses[index], answered); err != ESP_OK)
+					return err;
+				if (!answered)
+					missed.push_back(index);
+			}
+
+			if (!missed.empty() && s_responseCount < LastOccupancy())
+			{
+				ESP_LOGI(TAG, "%d smartphone(s) fewer than before: asking once more.", LastOccupancy() - s_responseCount);
+				vTaskDelay(pdMS_TO_TICKS(500 + esp_random() % 2500)); // not again together with another device
+				for (const size_t index : missed)
+				{
+					bool answered = false;
+					if (auto err = AskName(s_macAddresses[index], answered); err != ESP_OK)
+						return err;
+				}
+			}
+#endif // CONFIG_NFH_PRESENCE_DETECTION_PARALLEL
 
 			ESP_LOGD(TAG, "Sent %d name request(s).", s_macAddresses.size());
 
@@ -272,6 +315,7 @@ namespace PresenceDetection
 		if (options.EnableBluetooth)
 		{
 			ESP_LOGD(TAG, "Enabling Bluetooth");
+			PhoneSync::Cancel(); // uses Wi-Fi without power save, which Bluetooth does not go with
 
 			xEventGroupClearBits(s_events, EVENT_BT_DISABLED);
 			xEventGroupSetBits(s_events, EVENT_BT_ENABLED);
@@ -589,7 +633,10 @@ namespace PresenceDetection
 
 	std::string getDevName()
 	{
-		constexpr const char *ONBOARDING_PAIR_NAME = "NeedForHeat_OK"; // change also in screen.cpp
-		return ONBOARDING_PAIR_NAME;
+		// The room that the participant chose in the app: a phone then tells the devices of a home apart, also in its
+		// list of known Bluetooth devices. The same name is on the screen while a smartphone is being registered.
+		std::string room;
+		NVS::Get(NVS_NAMESPACE, "room", room); // GenericESP32Firmware::SetRoomName
+		return PhoneList::PairingName(room);
 	}
 } // namespace PresenceDetection

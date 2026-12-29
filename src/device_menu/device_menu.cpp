@@ -17,6 +17,7 @@
 #include <util/delay.hpp>
 #include <util/screen.hpp>
 #include <util/timer.hpp>
+#include <util/round_trace.hpp>
 
 #ifdef M5STACK_COREINK
 #include <specific_m5coreink/battery_voltage.hpp>
@@ -232,6 +233,7 @@ namespace DeviceMenu
             Display().DisplayMessage("Herstarten", {"De module start opnieuw."}, "");
             vTaskDelay(Delay::Seconds(2));
             Display().Clear();
+            RoundTrace::Mark(RoundTrace::Restarting);
             esp_restart();
         }
 
@@ -389,6 +391,7 @@ namespace DeviceMenu
                     // Works without the screen: two beeps, then restart; the overview is drawn in full after boot.
                     ESP_LOGI(TAG, "Dial held for %d s: restarting.", RESTART_HOLD_S);
                     Buzzer::Buzz(150, 2);
+                    // No RoundTrace mark: this is the way out of a module that hangs, and that is worth knowing.
                     esp_restart();
                 }
                 if (bits & EV_CLOSE)

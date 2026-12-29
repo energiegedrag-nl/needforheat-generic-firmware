@@ -1,5 +1,7 @@
 #include <generic_tasks.hpp>
 
+#include <esp_system.h>
+
 #include <scheduler.hpp>
 #include <measurements.hpp>
 #include <secure_upload.hpp>
@@ -13,6 +15,7 @@
 #endif // M5STACK_COREINK
 
 #ifdef CONFIG_NFH_PRESENCE_DETECTION
+#include <phone_sync.hpp>
 #include <presence_detection.hpp>
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 
@@ -48,6 +51,9 @@ namespace GenericTasks
 		if (GenericESP32Firmware::UploadDeferred())
 			GenericESP32Firmware::RequestWifiAttempt();
 
+		// Here, after the other tasks: they find out whether there is power from outside (a smart meter that charges).
+		GenericESP32Firmware::ReportIntervals();
+
 		secureUploadQueue.Upload();
 		RoundTrace::Mark(RoundTrace::Uploaded);
 
@@ -55,6 +61,14 @@ namespace GenericTasks
 		// The overview was drawn at the measurement, before this upload ("7 niet verstuurd"): show the result.
 		GenericESP32Firmware::RefreshStatus();
 #endif
+
+#ifdef CONFIG_NFH_PRESENCE_DETECTION
+		PhoneSync::Meet(); // after the screen: that is up to date while this waits
+#endif // CONFIG_NFH_PRESENCE_DETECTION
+
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+		OTAFirmwareUpdater::CheckIfDue(); // last: it may restart the device
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 	}
 
 	void HeartbeatTask(void *taskInfo)
@@ -84,6 +98,12 @@ namespace GenericTasks
 			Measurements::Measurement::AddFormatter("prev_round_stage", "%d");
 			Measurements::Measurement previous("prev_round_stage", static_cast<int>(RoundTrace::Previous()));
 			secureUploadQueue.AddMeasurement(previous);
+
+			// Why: the reset that ended it, as esp_reset_reason_t, e.g. 4 = crash, 5 to 7 = watchdog, 9 = brownout.
+			// 1 = power-on: the power was gone for a moment (or switched on by hand); a deep voltage dip counts as this too.
+			Measurements::Measurement::AddFormatter("prev_reset_reason", "%d");
+			Measurements::Measurement reason("prev_reset_reason", static_cast<int>(esp_reset_reason()));
+			secureUploadQueue.AddMeasurement(reason);
 		}
 
 #ifdef M5STACK_COREINK
@@ -155,15 +175,6 @@ namespace GenericTasks
 #endif // CONFIG_NFH_STRESS_TEST
 #endif // CONFIG_NFH_PRESENCE_DETECTION
 
-#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
-		// Add the firmware updater task to the scheduler.
-		Scheduler::AddTask(OTAFirmwareUpdater::OTAFirmwareUpdaterTask,
-						   "OTA Firmware update task",
-						   16384,
-						   nullptr,
-						   1,
-						   Scheduler::Interval::HOURS_48);
-#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 	   // Add tasks to the scheduler. Add the UploadTask as the last task.
 		Scheduler::AddTask(HeartbeatTask,
 						   "Heartbeat task",

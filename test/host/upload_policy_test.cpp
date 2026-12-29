@@ -144,6 +144,32 @@ int main()
 		Check(EffectiveUploadInterval(5 * 3600, mi) == mi, "5 h does not divide a day: every round");
 		Check(EffectiveUploadInterval(300, mi) == mi, "shorter than a round: every round");
 
+		Check(EffectiveUploadInterval(0, mi) == mi, "0: every round");
+		Check(EffectiveUploadInterval(900, 300) == 900, "15 min with a round every 5 min");
+		Check(EffectiveUploadInterval(900, 900) == 900, "15 min with a round every 15 min");
+		Check(EffectiveUploadInterval(900, 600) == 600, "15 min does not fit rounds of 10 min: every round");
+		Check(EffectiveUploadInterval(1500, 300) == 300, "25 min does not divide an hour: every round");
+		Check(EffectiveUploadInterval(3 * 3600, 900) == 3 * 3600, "3 h with a round every 15 min");
+		Check(POWER_UPLOAD_INTERVAL_S == 0, "default with power: every round");
+
+		// With power: a round every 5 min, an upload at each quarter; a failed upload is tried again in the next round.
+		{
+			const int64_t start0 = Utc(2026, 12, 23, 18, 0);
+			State s;
+			s.lastUpload = start0 + 40;
+			std::string uploads;
+			for (int round = 1; round <= 12; round++)
+			{
+				const int64_t start = start0 + round * 300 + 5;
+				if (IsUploadDue(start, s, true, winter, 900, false))
+				{
+					uploads += std::to_string(round * 5) + " ";
+					s = AfterAttempt(s, round != 6, start + 35, winter, 900, 300); // the one of 18:30 fails
+				}
+			}
+			Check(uploads == "15 30 35 45 60 ", "uploads at the quarters: " + uploads);
+		}
+
 		// Slots at local 00, 03, 06 ... h: in winter at 23, 02, 05 ... UTC.
 		Check(SlotAtOrBefore(Utc(2026, 12, 4, 2, 0), winter, iv) == Utc(2026, 12, 4, 2, 0), "slot 03:00 local");
 		Check(SlotAtOrBefore(Utc(2026, 12, 4, 1, 59), winter, iv) == Utc(2026, 12, 3, 23, 0), "slot 00:00 local");

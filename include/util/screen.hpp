@@ -9,10 +9,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#define LGFX_USE_V1
-#include <LovyanGFX.h>
-#include <LGFX_AUTODETECT.hpp>
-
+#include <util/coreink_display.hpp>
 #include <util/screen_layout.hpp>
 
 /**
@@ -20,8 +17,9 @@
  *
  * Every screen is drawn in a 1-bit off-screen buffer (5 KB) and sent to the panel in one go: no half-drawn
  * screens or shifted text. A different screen gets a full refresh (no ghosting); small changes, such as the
- * menu cursor or new measurement values, get a fast partial refresh, with a full refresh after every
- * FAST_REFRESH_LIMIT fast ones. Layout: header bar, content, footer bar (design: "NeedForHeat e-ink GUI").
+ * menu cursor or new measurement values, get a fast partial refresh, with a full refresh now and then
+ * (util/refresh_policy.hpp; on the newer panel most refreshes are fast ones).
+ * Layout: header bar, content, footer bar (design: "NeedForHeat e-ink GUI").
  */
 class Screen
 {
@@ -51,10 +49,13 @@ public:
 	void DisplayQR(const std::string &payload, int padding, const std::string &text = "");
 
 	/** Provisioning QR: the display name (e.g. "Woonkamermodule") in the header, the QR code, the service name below it
-	 *  and the firmware version in the header. The footer says whether the device is on (scan now) or off (switch it on
-	 *  first): an e-ink screen keeps the QR code after the power is cut. */
+	 *  and the firmware version in the header. Only while the device is on. */
 	void DisplayProvisioningQR(const std::string &payload, const std::string &deviceName,
-							   const std::string &displayName, const std::string &version, bool poweredOn = true);
+							   const std::string &displayName, const std::string &version);
+
+	/** Not paired and switched off: a QR code with a link to the manual and the app. An e-ink screen keeps its image
+	 *  after the power is cut, so the pairing code must not stay on it (transport, storage). */
+	void DisplaySwitchedOffQR(const std::string &url, const std::string &displayName, const std::string &version);
 
 	/** Progress screen: a list of steps, a message below them and a footer. */
 	void DisplaySteps(const std::string &title, const std::string &titleRight, const std::vector<Step> &steps,
@@ -96,8 +97,10 @@ public:
 	 */
 	void PrepareForPowerOff();
 
+	/** The next image stays while the module is switched off: draw it with a full refresh. Call before drawing it. */
+	void NextImageStays();
+
 private:
-	static constexpr int FAST_REFRESH_LIMIT = 10;
 	static constexpr int MENU_IDLE_S = 120;
 
 	enum class Refresh
@@ -106,17 +109,18 @@ private:
 		Fast
 	};
 
-	void Push(const std::string &screenKey);
+	void Push(const std::string &screenKey, bool overview = false);
 
 	// Storage for Info QR.
 	static std::string s_infoURL;
 	static std::string s_infoText;
 	static int s_infoPadding;
 
-	LGFX e_ink_display;
+	CoreInkDisplay e_ink_display;
 	LGFX_Sprite m_canvas;
 	bool m_asleep = false; // panel put to sleep by PrepareForPowerOff(); woken up by the next Push()
 	int m_fastRefreshes = 0;
+	bool m_nextStays = false; // set by NextImageStays(), cleared by the next Push()
 	TickType_t m_lastMenuTick = 0;
 	bool m_menuOpen = false; // set by DrawMenu(), cleared by CloseMenu()
 	std::string m_screenKey; // identifies the layout on screen, to choose between a full and a fast refresh

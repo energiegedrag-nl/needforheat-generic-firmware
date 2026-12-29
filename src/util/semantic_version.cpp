@@ -10,6 +10,7 @@ SemanticVersion::SemanticVersion(const std::string &versionString)
         m_major = static_cast<uint16_t>(major);
         m_minor = static_cast<uint16_t>(minor);
         m_patch = static_cast<uint16_t>(patch);
+        m_valid = true;
     }
     else {
         m_major = 0;
@@ -35,109 +36,21 @@ const char *SemanticVersion::CString()
     return m_string.c_str();
 }
 
-bool operator==(const SemanticVersion &sv1, const SemanticVersion &sv2)
+/** Below 0: sv1 is older; 0: the same version; above 0: sv1 is newer. */
+int SemanticVersion::Compare(const SemanticVersion &sv1, const SemanticVersion &sv2)
 {
-    // Memory address is the same.
-    if (&sv1 == &sv2)
-    {
-        return true;
-    }
-
-    if (sv1.m_major == sv2.m_major && sv1.m_minor == sv2.m_minor && sv1.m_patch == sv2.m_patch)
-    {
-        return true;
-    }
-
-    return false;
+    if (sv1.m_major != sv2.m_major)
+        return sv1.m_major < sv2.m_major ? -1 : 1;
+    if (sv1.m_minor != sv2.m_minor)
+        return sv1.m_minor < sv2.m_minor ? -1 : 1;
+    if (sv1.m_patch != sv2.m_patch)
+        return sv1.m_patch < sv2.m_patch ? -1 : 1;
+    return TextParse::ComparePreRelease(sv1.m_extra, sv2.m_extra);
 }
 
-bool operator!=(const SemanticVersion &sm1, const SemanticVersion &sm2)
-{
-    return !(sm1 == sm2);
-}
-
-bool operator>(const SemanticVersion &sv1, const SemanticVersion &sv2)
-{
-    if (sv1 == sv2)
-    {
-        return false;
-    }
-
-    if (sv1.m_major > sv2.m_major)
-    {
-        return true;
-    }
-    else if (sv1.m_major < sv2.m_major)
-    {
-        return false;
-    }
-
-    if (sv1.m_minor > sv2.m_minor)
-    {
-        return true;
-    }
-    else if (sv1.m_minor < sv2.m_minor)
-    {
-        return false;
-    }
-
-    if (sv1.m_patch > sv2.m_patch)
-    {
-        return true;
-    }
-
-    return false;
-}
-
-bool operator<(const SemanticVersion &sv1, const SemanticVersion &sv2)
-{
-    if (sv1 == sv2)
-    {
-        return false;
-    }
-
-    if (sv1.m_major < sv2.m_major)
-    {
-        return true;
-    }
-    else if (sv1.m_major > sv2.m_major)
-    {
-        return false;
-    }
-
-    if (sv1.m_minor < sv2.m_minor)
-    {
-        return true;
-    }
-    else if (sv1.m_minor > sv2.m_minor)
-    {
-        return false;
-    }
-
-    if (sv1.m_patch < sv2.m_patch)
-    {
-        return true;
-    }
-
-    return false;
-}
-
-bool operator>=(const SemanticVersion &sv1, const SemanticVersion &sv2)
-{
-    if (sv1 == sv2 || sv1 > sv2)
-    {
-        return true;
-    }
-
-    return false;
-}
-
-bool operator<=(const SemanticVersion &sv1, const SemanticVersion &sv2)
-{
-    if (sv1 == sv2 || sv1 < sv2)
-    {
-        return true;
-    }
-
-    return false;
-}
+bool operator==(const SemanticVersion &sv1, const SemanticVersion &sv2) { return SemanticVersion::Compare(sv1, sv2) == 0; }
+bool operator!=(const SemanticVersion &sv1, const SemanticVersion &sv2) { return SemanticVersion::Compare(sv1, sv2) != 0; }
+bool operator>(const SemanticVersion &sv1, const SemanticVersion &sv2) { return SemanticVersion::Compare(sv1, sv2) > 0; }
+bool operator<(const SemanticVersion &sv1, const SemanticVersion &sv2) { return SemanticVersion::Compare(sv1, sv2) < 0; }
+bool operator>=(const SemanticVersion &sv1, const SemanticVersion &sv2) { return SemanticVersion::Compare(sv1, sv2) >= 0; }
+bool operator<=(const SemanticVersion &sv1, const SemanticVersion &sv2) { return SemanticVersion::Compare(sv1, sv2) <= 0; }

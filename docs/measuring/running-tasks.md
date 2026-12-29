@@ -12,14 +12,14 @@ The [scheduler](scheduling.md) runs *tasks*. The library brings generic tasks; y
 | Battery voltage (CoreInk only) | 10 minutes | `battery_voltage__V`, `battery_soc__0` and, on battery, `battery_remaining__h`; with a BatteryBASE also `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` |
 | Time sync (CoreInk only) | 24 hours | sets the clock and the real-time clock chip over NTP |
 | Presence detection (if enabled) | 10 minutes | `occupancy__p` and `onboarded__p`, see [Presence detection](../deploying/presence-detection.md) |
-| OTA firmware update (if enabled) | 48 hours | checks the device repository's latest GitHub release and installs a newer version; reports `new_fw` |
+| OTA firmware update (if enabled) | 6 hours; on battery once a day, above 3.75 V | checks the device repository's latest GitHub release and installs a newer version; reports `new_fw` |
 | Upload | its own [run condition](scheduling.md#run-conditions) | sends the queue to the server, after all other tasks of the round; see [Uploading](uploading.md) |
 
 Besides these tasks the library itself adds, at the right moments:
 
 * `booted_fw` (the firmware version) at the first start of a new version, after a USB flash and after an over-the-air update;
-* `measurement_interval__s`, `upload_interval__s` and `upload_offset__s` at the first start and whenever they change, so that the server and the app know what to expect from this device;
-* on the CoreInk, diagnostics only when something went wrong: `prev_round_stage` (where an earlier round got stuck), `power_off_failures` (the power stayed on when the device tried to switch off) and `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` (the state of the real-time clock alarm).
+* `measurement_interval__s`, `upload_interval__s` and `upload_offset__s` at the first start and whenever they change (the upload interval also when power from outside comes or goes), so that the server and the app know what to expect from this device;
+* on the CoreInk, diagnostics only when something went wrong: `prev_round_stage` (where an earlier round got stuck), `prev_reset_reason` (the reset that ended it, as ESP-IDF's `esp_reset_reason_t`: 1 power-on, 3 restart by the firmware, 4 crash, 5 to 7 watchdog, 9 brownout), `power_off_failures` (the power stayed on when the device tried to switch off) and `rtc_status2`, `rtc_int`, `rtc_alarm_in__s` (the state of the real-time clock alarm).
 
 ### Heartbeat
 
@@ -27,7 +27,7 @@ On a device that switches off between rounds, every round is a new start, so `he
 
 ### Battery
 
-The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps when the battery is nearly empty. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
+The CoreInk's battery task derives the state of charge from the voltage with a table measured on the CoreInk's own battery, and the hours left from the energy use per hour of the firmware. The screen and the device menu (*Batterij*) show warnings before the battery runs out, and, if the participant turns on *Batterijpiep* in the menu, the device also beeps every round while the battery is nearly empty (from about 3.65 V), between 8 and 21 h local time. With an M5Stack BatteryBASE attached the task also reports its cell voltage and charge current.
 
 ## Writing a task
 

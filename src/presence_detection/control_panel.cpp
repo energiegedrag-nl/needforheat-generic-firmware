@@ -1,6 +1,7 @@
 #include <control_panel.hpp>
 #include <device_menu.hpp>
 #include <mac_address.hpp>
+#include <phone_sync.hpp>
 
 #include <cstdlib>
 #include <vector>
@@ -37,11 +38,9 @@
 #define PRESS_INPUT_PIN 38
 #define RIGHT_INPUT_PIN 39
 
-constexpr const char *NVS_NAMESPACE = "nfh_storage";
 constexpr const char *TAG = "MAC Address";
 
 constexpr const uint64_t EXIT_TIMEOUT_S = Timer::Timeout::MINUTE * 2;
-constexpr const char *ONBOARDING_PAIR_NAME = "NeedForHeat_OK"; // change also in presence_detection.cpp
 
 namespace ControlPanel
 {
@@ -88,7 +87,7 @@ namespace ControlPanel
         };
 
         // Add Bluetooth device name to the end of the OnboardedLines vector
-        createOnboardedSmartphoneScreenLines.push_back(ONBOARDING_PAIR_NAME);
+        createOnboardedSmartphoneScreenLines.push_back(PresenceDetection::getDevName());
 
         // Add "terug" to the end of the OnboardedLines vector
 
@@ -297,7 +296,7 @@ namespace ControlPanel
                 }
                 else if(button == ButtonActions::press && highlightedLine == 2)
                 {
-                    MACAddres::deleteOnboardedSmartphoneFromNVS(smartphoneIndex);
+                    MACAddres::deleteOnboardedSmartphone(smartphoneIndex);
                     menuState = Menu::read_onboarded;
                     highlightedLine = 1;
                     ReadOnboardedSmartphones(getSmartphones(), highlightedLine);
@@ -308,11 +307,9 @@ namespace ControlPanel
 
     std::vector<std::string> getSmartphones()
     {   
-        bool empty = false;
-        char delimiter = ';'; 
-        std::string smartphones;
-        auto err = NVS::Get(NVS_NAMESPACE, NVS_ONBOARDED_BT_NAMES_KEY, smartphones);
-    	std::vector<std::string> smartphoneList = Strings::Split(smartphones, delimiter);
+        std::vector<std::string> smartphoneList;
+        for (const auto &phone : PhoneSync::Registered())
+            smartphoneList.push_back(phone.name);
 
         return smartphoneList;
     }

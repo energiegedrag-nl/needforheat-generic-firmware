@@ -21,6 +21,7 @@ namespace M5CoreInkSpecific
 
             ESP_LOGD(TAG, "PowerOffTimeout");
             // The screen of a switched-off module: until 4-12-2026 it kept "Scan met app · Aan" while it was off.
+            Screen::Instance().NextImageStays();
             timeout->BeforePowerOff();
             // Let the screen finish its refresh and put the panel to sleep, so the provisioning QR code stays
             // sharp after the power is cut.

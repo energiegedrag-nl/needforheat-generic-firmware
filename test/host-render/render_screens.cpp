@@ -1,6 +1,7 @@
 // Host renderer for the e-ink screens: draws every screen of include/util/screen_layout.hpp with sample data,
 // once per font set, and writes them as 1-bit PBM images (200x200), to check the layout before flashing.
 // Built and run in CI (.github/workflows/build.yml, job screen-renders) against LovyanGFX on Linux; see README.md.
+#include <util/phone_list.hpp>
 #include <util/screen_layout.hpp>
 
 #include <cstdio>
@@ -35,7 +36,7 @@ namespace
 		ScreenLayout::Status s;
 		s.date = "18 nov";
 		s.badge = "TEST";
-		s.device = "P1";
+		s.device = "";
 		s.bigLabel = label;
 		s.bigValue = value;
 		s.bigUnit = unit;
@@ -62,7 +63,9 @@ namespace
 			{"01b-provisioning-qr-release", [](ScreenLayout &l)
 			 { l.DrawProvisioningQR("NFH:EENCWPCNLYASGRLHRGV4333G", "NFH_3C4D5E", "Woonkamer", "v1.2.0"); }},
 			{"01d-provisioning-qr-off", [](ScreenLayout &l)
-			 { l.DrawProvisioningQR("NFH:EENCWPCNLYASGRLHRGV4333G", "NFH_3C4D5E", "Woonkamer", "v1.2.0", false); }},
+			 { l.DrawSwitchedOffQR("HTTPS://ENERGIEGEDRAG.NL/NFH/776B", "Woonkamer", "v1.2.0"); }},
+			{"01e-provisioning-qr-off-p1", [](ScreenLayout &l)
+			 { l.DrawSwitchedOffQR("HTTPS://ENERGIEGEDRAG.NL/NFH/4F45", "P1-lezer", "v2.0.0-rc.7"); }},
 			{"01c-provisioning-qr-p1", [](ScreenLayout &l)
 			 { l.DrawProvisioningQR("NFH:EENCWPCNLYASGRLHRGV4333G", "NFH_3C4D5E", "P1-lezer", "v1.1.0-rc.2"); }},
 			{"02a-steps-app-connected", [](ScreenLayout &l)
@@ -83,9 +86,9 @@ namespace
 						   "Houd de app open"); }},
 			{"05-activation-failed", [](ScreenLayout &l)
 			 { l.DrawMessage("Activeren lukt niet",
-							 {"Server niet bereikbaar. Nieuwe poging over 60 s.",
-							  "Blijft het mislukken? Reset de wifi (knop) en koppel opnieuw."},
-							 "code 0  api.tst.needforheat.nl"); }},
+							 {"Server geeft een fout. Staat de module in de app?",
+							  "Opnieuw koppelen? Druk op aan en houd dan de knop bovenop 10 s vast."},
+							  "Over 30 min (500)"); }},
 			{"06-info-qr", [](ScreenLayout &l)
 			 { l.DrawQR("https://www.needforheat.nl/info/living-room-module", 10, "  Info? Scan!  "); }},
 			{"07-status-living-room", [](ScreenLayout &l)
@@ -93,7 +96,7 @@ namespace
 				 ScreenLayout::Status s;
 				 s.date = "18 nov";
 				 s.badge = "TEST";
-				 s.device = "WK";
+				 s.device = "Slaapkamer 2";
 				 s.battery = 5; // on USB power
 				 s.bigLabel = "CO₂";
 				 s.bigValue = "612";
@@ -139,6 +142,18 @@ namespace
 							 "Galaxy A54", "Fairphone 5", "terug"},
 							6);
 			 }},
+			// Registering a smartphone: the longest Bluetooth names (PhoneList::PairingName); see PairingNamesFit().
+			{"10b-pairing-name-kids-room", [](ScreenLayout &l)
+			 { l.DrawMenu({"TOEVOEGEN?", "Ga op je mobiel", "naar Bluetooth", "en koppel met:",
+						   PhoneList::PairingName("Kinderkamer 2"), "terug"}, 5); }},
+			{"10c-pairing-name-other", [](ScreenLayout &l)
+			 { l.DrawMenu({"TOEVOEGEN?", "Ga op je mobiel", "naar Bluetooth", "en koppel met:",
+						   PhoneList::PairingName("Andere ruimte 2"), "terug"}, 5); }},
+			// Subscript digits in a menu row, highlighted or not, and in a message.
+			{"10d-menu-subscript", [](ScreenLayout &l)
+			 { l.DrawMenu({"Status", "CO₂-sensor: geen", "CO₂ kalibreren", "terug"}, 2); }},
+			{"10e-message-subscript", [](ScreenLayout &l)
+			 { l.DrawMessage("CO₂ kalibreren", {"Geen CO₂-sensor gevonden.", "Er is niets aangepast."}, ""); }},
 			// The device menu (DeviceMenu, 21-11): main menu, the Status and Batterij pages, a confirmation.
 			{"30-device-menu", [](ScreenLayout &l)
 			 {
@@ -209,11 +224,13 @@ namespace
 			{"17-p1base-dsmr3-usb", [](ScreenLayout &l)
 			 { l.DrawStatus(P1Base("icon:power", "-1,85", "kW", {{"DSMR", "3.0"}, {"lezer", "uit"}, {"icon:charging", "uit"}}, "USB")); }},
 			{"18-p1base-no-data", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("geen data", "5,0", "V", {{"lezer", "uit"}, {"laden", "uit"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("slimme meter", "stuurt niets", "", {{"controleer de kabel", ""}}, "accu")); }},
 			{"19-p1base-dsmr2-on-battery", [](ScreenLayout &l)
 			 { l.DrawStatus(P1Base("stroom", "0,42", "kW", {{"DSMR", "2.2"}, {"lezer", "aan"}, {"laden", "USB!"}}, "accu")); }},
 			{"20-p1base-no-meter", [](ScreenLayout &l)
-			 { l.DrawStatus(P1Base("geen meter", "0,0", "V", {{"lezer", "uit"}, {"laden", "uit"}}, "accu")); }},
+			 { l.DrawStatus(P1Base("slimme meter", "niet gevonden", "", {{"controleer de kabel", ""}}, "accu")); }},
+			{"20b-p1base-bad-contact", [](ScreenLayout &l)
+			 { l.DrawStatus(P1Base("slimme meter", "slecht contact", "", {{"steek de kabel opnieuw in", ""}}, "accu")); }},
 			{"21-p1base-overloaded", [](ScreenLayout &l)
 			 { l.DrawStatus(P1Base("P1 overbelast", "4,5", "V", {{"lezer", "aan"}, {"laden", "60mA"}}, "P1")); }},
 			{"22-battery-day", [](ScreenLayout &l)
@@ -250,6 +267,15 @@ namespace
 			{"25-battery-empty", [](ScreenLayout &l)
 			 { l.DrawMessage("Batterij leeg",
 							 {"Het apparaat stopt met meten.", "Sluit de USB-voeding aan; daarna meet het vanzelf verder."},
+							 ""); }},
+			{"25b-battery-empty-off", [](ScreenLayout &l)
+			 { l.DrawMessage("Batterij leeg",
+							 {"De module is uit.", "Sluit de USB-voeding aan; daarna meet de module weer."},
+							 ""); }},
+			{"25c-battery-empty-off-bbase", [](ScreenLayout &l)
+			 { l.DrawMessage("Batterij leeg",
+							 {"De module is uit.",
+							  "Plaats nieuwe AAA-batterijen en druk op de aan-uitknop, of sluit USB aan."},
 							 ""); }},
 			// Upload every few hours on battery (TODO #batch, design B): date and time of the measurement in the
 			// header, upload status in the footer.
@@ -379,6 +405,29 @@ namespace
 	}
 } // namespace
 
+namespace
+{
+	/** The participant looks for this name on the phone, so it may never be cut off (all rooms of the server). */
+	bool PairingNamesFit(LGFX_Sprite &canvas, const ScreenLayout::FontSet &fonts)
+	{
+		bool fit = true;
+		canvas.setFont(fonts.text);
+		for (const char *room : {"Woonkamer", "Keuken", "Slaapkamer", "Werkkamer", "Kinderkamer", "Eetkamer", "Badkamer", "Hal",
+								 "Overloop", "Zolder", "Bijkeuken", "Garage", "Andere ruimte"})
+			for (const char *number : {"", " 2", " 3", " 4", " 5", " 6", " 7", " 8", " 9"})
+			{
+				const std::string name = PhoneList::PairingName(std::string(room) + number);
+				const int width = canvas.textWidth(name.c_str());
+				if (width > ScreenLayout::W - 10) // the margins of DrawMenu
+				{
+					std::fprintf(stderr, "%s: \"%s\" is too wide (%d)\n", fonts.name, name.c_str(), width);
+					fit = false;
+				}
+			}
+		return fit;
+	}
+} // namespace
+
 int main(int argc, char **argv)
 {
 	std::string outDir = argc > 1 ? argv[1] : ".";
@@ -396,6 +445,8 @@ int main(int argc, char **argv)
 	const auto &sets = ScreenLayout::FontSets();
 	for (size_t i = 0; i < sets.size(); i++)
 	{
+		if (i == 0 && !PairingNamesFit(canvas, sets[i])) // the first set is the one devices use
+			failures++;
 		for (const auto &sample : Samples())
 		{
 			ScreenLayout layout(canvas, sets[i]);

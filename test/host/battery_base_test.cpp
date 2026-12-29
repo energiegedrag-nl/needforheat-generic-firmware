@@ -85,6 +85,33 @@ int main()
 		Check(OnRest(fail, 4.38, t0 + 600, CellsModel(), &newSet) && newSet && !fail.exhausted && Left_mAh(fail) > 0,
 			  "new cells clear exhausted");
 
+		// Device 8, 22-12-2026: the charge ran at boot (59.9 mA) and was gone at the measurement (0.7 mA).
+		CellsState inRound;
+		OnRest(inRound, 3.40, t0);
+		CellsState running = inRound, stopped = inRound, tail = inRound, full2 = inRound, unread = inRound;
+		Check(OnCutInRound(inRound, 0.0599, 0.0007, 3.70) && inRound.exhausted && Near(Left_mAh(inRound), 0),
+			  "cut within the round: empty");
+		Check(!OnCutInRound(inRound, 0.0599, 0.0007, 3.70), "again: no change");
+		Check(!OnCutInRound(running, 0.0599, 0.0598, 3.70), "still charging: not cut");
+		Check(!OnCutInRound(stopped, 0, 0.0007, 3.70), "no charge ran: not cut");
+		Check(!OnCutInRound(tail, 0.030, 0.0007, 4.05), "ended at 30 mA: a normal end");
+		Check(!OnCutInRound(full2, 0.0599, 0.0007, 4.12), "the LiPo full: not cut");
+		Check(!OnCutInRound(unread, 0.0599, -1, 3.70), "current not read: unknown");
+
+		// The same day: an empty set taken out for three days and put back.
+		CellsState back;
+		OnRest(back, 3.55, t0);
+		back.used_mAh = 532.5;
+		back.exhausted = true;
+		newSet = true;
+		Check(!OnRest(back, 0.010, t0 + 600, CellsModel(), &newSet) && !newSet && Near(back.lastRest_V, 3.55),
+			  "no cells in the holder: no resting voltage");
+		OnRest(back, 3.60, t0 + 3 * 86400, CellsModel(), &newSet);
+		Check(!newSet && back.exhausted && Near(back.used_mAh, 532.5), "the same empty cells put back: still empty");
+		Check(OnRest(back, 4.35, t0 + 4 * 86400, CellsModel(), &newSet) && newSet && !back.exhausted, "charged cells: a new set");
+		CellsState holder;
+		Check(!OnRest(holder, 0.010, t0) && holder.lowestRest_V < 0, "never any cells: no set");
+
 		CellsState nimh;
 		OnRest(nimh, 3.40, t0);
 		Check(!nimh.exhausted && Left_mAh(nimh) > 0, "NiMH at 3.40 V: not empty");
@@ -106,7 +133,7 @@ int main()
 		Check(OnRest(s, 4.389, t, CellsModel(), &newSet) && newSet && s.chemistry == Chemistry::NiMH &&
 				  Near(s.lowestRest_V, 4.389) && Near(s.lastRest_V, 4.389),
 			  "LADDA just charged: NiMH");
-		Check(Near(Left_mAh(s), 472), "a full NiMH set gives 472 mAh");
+		Check(Near(Left_mAh(s), 610), "a full NiMH set gives 610 mAh");
 		Check(!OnRest(s, 4.38, t), "a little lower: no change (no NVS write)");
 		Check(OnRest(s, 4.36, t, CellsModel(), &newSet) && !newSet && Near(s.lowestRest_V, 4.36) &&
 				  s.chemistry == Chemistry::NiMH,
@@ -117,7 +144,7 @@ int main()
 		Check(!OnRest(s, 0, t), "no reading: nothing");
 
 		CellsState a;
-		Check(OnRest(a, 4.72, t) && a.chemistry == Chemistry::Alkaline && Near(Left_mAh(a), 749), "fresh alkaline");
+		Check(OnRest(a, 4.72, t) && a.chemistry == Chemistry::Alkaline && Near(Left_mAh(a), 1010), "fresh alkaline");
 		a.used_mAh = 300;
 		Check(OnRest(a, 3.9, t, CellsModel(), &newSet) && !newSet && Near(a.used_mAh, 300), "alkaline lower: same set, count kept");
 		Check(OnRest(a, 4.70, t, CellsModel(), &newSet) && newSet && Near(a.used_mAh, 0) && a.chemistry == Chemistry::Alkaline,
@@ -156,7 +183,7 @@ int main()
 			anyNew = anyNew || newSet;
 		}
 		Check(!anyNew && Near(s.used_mAh, 263), "recovering +0.147 V over 30 h is not a new set");
-		Check(Near(Left_mAh(s), 472 - 263), "count kept");
+		Check(Near(Left_mAh(s), 610 - 263), "count kept");
 
 		// Near the end of an alkaline set (empty below 3.0 V at rest): under a charge below 3.0 V, at rest above it.
 		CellsState e;
@@ -179,28 +206,32 @@ int main()
 		CellsState s;
 		const int64_t t0 = 1796000000;
 		OnRest(s, 4.389, t0);
-		s.used_mAh = 400;
+		s.used_mAh = 538;
 		Check(Near(Left_mAh(s), 72), "below the capacity: capacity - counted");
-		s.used_mAh = 470;
-		Check(Near(Left_mAh(s), 47.2), "near the capacity, not empty: at least a tenth of it");
-		s.used_mAh = 560;
-		Check(Near(Left_mAh(s), 47.2), "past the capacity, not empty: still a tenth");
+		s.used_mAh = 608;
+		Check(Near(Left_mAh(s), 61), "near the capacity, not empty: at least a tenth of it");
+		s.used_mAh = 700;
+		Check(Near(Left_mAh(s), 61), "past the capacity, not empty: still a tenth");
 		s.lowestRest_V = s.lastRest_V = 3.2;
 		bool newSet = false;
 		Check(OnRest(s, 4.38, t0 + 600, CellsModel(), &newSet) && newSet, "new LADDA set");
-		Check(Near(s.nimhCap_mAh, 472 + 0.5 * (560 - 472)) && Near(Capacity_mAh(s), 516) && Near(Left_mAh(s), 516),
+		Check(Near(s.nimhCap_mAh, 610 + 0.5 * (700 - 610)) && Near(Capacity_mAh(s), 655) && Near(Left_mAh(s), 655),
 			  "the next set expects halfway to what the last one gave");
 		s.used_mAh = 300;
 		s.lowestRest_V = s.lastRest_V = 3.4;
 		OnRest(s, 4.38, t0 + 1200);
-		Check(Near(s.nimhCap_mAh, 516), "a set that gave less (taken out early): capacity kept");
+		Check(Near(s.nimhCap_mAh, 655), "a set that gave less (taken out early): capacity kept");
 		s.used_mAh = 5000;
 		s.lowestRest_V = s.lastRest_V = 3.4;
 		OnRest(s, 4.38, t0 + 1800);
-		Check(Near(s.nimhCap_mAh, 944), "never above twice the model");
+		Check(Near(s.nimhCap_mAh, 1220), "never above twice the model");
+		CellsState old;
+		old.chemistry = Chemistry::NiMH;
+		old.nimhCap_mAh = 502;
+		Check(Near(Capacity_mAh(old), 610), "learned against the lower model until rc.33: the model wins");
 		s.lowestRest_V = s.lastRest_V = 3.4;
 		OnRest(s, 4.72, t0 + 2400);
-		Check(s.chemistry == Chemistry::Alkaline && Near(Capacity_mAh(s), 749), "alkaline keeps its own capacity");
+		Check(s.chemistry == Chemistry::Alkaline && Near(Capacity_mAh(s), 1010), "alkaline keeps its own capacity");
 	}
 
 	// Cells: counting the charge into the LiPo.
@@ -220,11 +251,13 @@ int main()
 		CountCharge(s, 0.060, t0 + 3000 + 10 * 3600);
 		Check(Near(s.used_mAh, before + 30.0), "a long gap counts at most 30 minutes");
 		Check(!CountCharge(s, 0.060, 0), "no clock: nothing");
-		Check(Near(Left_mAh(s), 472 - s.used_mAh), "left = capacity - counted");
-		Check(Near(Left_J(s), (472 - s.used_mAh) * 3.7 * 3.6), "as energy at 3.7 V");
+		Check(Near(Left_mAh(s), 610 - s.used_mAh), "left = capacity - counted");
+		Check(Near(Left_J(s), (610 - s.used_mAh) * 0.74 * 3.7 * 3.6), "as energy at 3.7 V");
 		s.used_mAh = 900;
-		Check(Near(Left_mAh(s), 47.2), "past the capacity: a tenth until the cells are empty at rest");
+		Check(Near(Left_mAh(s), 61), "past the capacity: a tenth until the cells are empty at rest");
 	}
+
+	Check(CellsIn(3.53) && !CellsIn(0.010) && CellsIn(-1), "cells in the holder; a failed reading counts as yes");
 
 	// Cells: NVS text.
 	{

@@ -241,7 +241,7 @@ int ScreenLayout::WrapText(const std::string &text, int x, int y, int maxWidth, 
 		size_t space = text.find(' ', pos);
 		std::string word = text.substr(pos, space == std::string::npos ? std::string::npos : space - pos);
 		std::string candidate = line.empty() ? word : line + " " + word;
-		if (!line.empty() && m_canvas.textWidth(candidate.c_str()) > maxWidth)
+		if (!line.empty() && LabelWidth(candidate) > maxWidth)
 		{
 			lines.push_back(line);
 			line = word;
@@ -261,7 +261,7 @@ int ScreenLayout::WrapText(const std::string &text, int x, int y, int maxWidth, 
 	for (size_t i = 0; i < lines.size() && y <= maxY; i++)
 	{
 		bool lastThatFits = y + lineHeight > maxY && i + 1 < lines.size();
-		m_canvas.drawString(Fit(lastThatFits ? lines[i] + " ..." : lines[i], maxWidth).c_str(), x, y);
+		DrawLabel(lastThatFits ? lines[i] + " ..." : lines[i], x, y, maxWidth); // subscript digits: the font lacks them
 		y += lineHeight;
 	}
 	return y;
@@ -480,7 +480,27 @@ std::string ScreenLayout::DrawQR(const std::string &payload, int padding, const 
 }
 
 std::string ScreenLayout::DrawProvisioningQR(const std::string &payload, const std::string &deviceName,
-											 const std::string &displayName, const std::string &version, bool poweredOn)
+											 const std::string &displayName, const std::string &version)
+{
+	DrawDeviceQR(payload, deviceName, displayName, version);
+	// "Aan": e-ink keeps its image without power, so a participant cannot tell otherwise (4-12-2026).
+	if (displayName.empty())
+		Footer("", version);
+	else
+		Footer("Scan met app", "Aan");
+	return "prov:" + payload;
+}
+
+std::string ScreenLayout::DrawSwitchedOffQR(const std::string &url, const std::string &displayName,
+											const std::string &version)
+{
+	DrawDeviceQR(url, "Info? Scan!", displayName, version);
+	Footer("Uit", "Zet aan");
+	return "off:" + url;
+}
+
+void ScreenLayout::DrawDeviceQR(const std::string &payload, const std::string &caption, const std::string &displayName,
+								const std::string &version)
 {
 	Begin();
 	// Which device this is (a box can hold several CoreInks) and its firmware version in the header (relevant until
@@ -506,13 +526,7 @@ std::string ScreenLayout::DrawProvisioningQR(const std::string &payload, const s
 					PROVISIONING_QR_SIZE);
 	m_canvas.setFont(m_fonts.text);
 	m_canvas.setTextDatum(textdatum_t::baseline_center);
-	m_canvas.drawString(Fit(deviceName, W - 2 * MARGIN).c_str(), W / 2, PROVISIONING_NAME_BASE);
-	// On or off: the screen keeps the QR code without power, so a participant cannot tell otherwise (4-12-2026).
-	if (displayName.empty())
-		Footer("", version);
-	else
-		Footer(poweredOn ? "Scan met app" : "Uit", poweredOn ? "Aan" : "Zet aan");
-	return "prov:" + payload + (poweredOn ? "" : ":off");
+	m_canvas.drawString(Fit(caption, W - 2 * MARGIN).c_str(), W / 2, PROVISIONING_NAME_BASE);
 }
 
 std::string ScreenLayout::DrawSteps(const std::string &title, const std::string &titleRight,
@@ -602,6 +616,15 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 	m_canvas.setFont(m_fonts.text);
 	m_canvas.setTextDatum(textdatum_t::baseline_left);
 	DrawLabelOrIcon(status.bigLabel, MARGIN, STATUS_LABEL_BASE, HEADER_H + 4, W - 2 * MARGIN);
+	if (!status.device.empty())
+	{
+		// The room, right on the same line. An icon as label ("icon:power") is narrower than this estimate.
+		const bool icon = status.bigLabel.rfind("icon:", 0) == 0;
+		const int left = MARGIN + (icon ? W / 4 : LabelWidth(status.bigLabel)) + 2 * MARGIN;
+		m_canvas.setTextDatum(textdatum_t::baseline_right);
+		m_canvas.drawString(Fit(status.device, W - MARGIN - left).c_str(), W - MARGIN, STATUS_LABEL_BASE);
+		m_canvas.setTextDatum(textdatum_t::baseline_left);
+	}
 	// Value and unit share the baseline; the unit is smaller and right after the value. The value font gets smaller
 	// only when value and unit do not fit.
 	constexpr int UNIT_GAP = 5;
@@ -614,7 +637,7 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 	int valueMax = W - 2 * MARGIN - unitWidth;
 	const lgfx::IFont *candidates[] = {IsNumber(status.bigValue) ? m_fonts.bigNumber : m_fonts.bigText,
 									   IsNumber(status.bigValue) ? m_fonts.bigNumber2 : m_fonts.bigText,
-									   m_fonts.bigText, m_fonts.value};
+									   m_fonts.bigText, m_fonts.value, m_fonts.title};
 	for (auto font : candidates)
 	{
 		m_canvas.setFont(font);
@@ -634,7 +657,15 @@ std::string ScreenLayout::DrawStatus(const Status &status)
 	// equally. So "20,5°C" gets a wider tile than "48%" or "2" and keeps the large font (21-11). When the values do
 	// not fit together, all tiles get the same width and a value that does not fit gets a smaller font, as before.
 	size_t n = std::min<size_t>(status.tiles.size(), 3);
-	if (n > 0)
+	const bool advice = n == 1 && status.tiles[0].second.empty();
+	if (advice)
+	{
+		// What to do about the main text, e.g. "controleer de kabel": a sentence instead of tiles.
+		m_canvas.fillRect(0, STATUS_TILES_LINE, W, 2, BLACK);
+		m_canvas.setFont(m_fonts.text);
+		WrapText(status.tiles[0].first, MARGIN, STATUS_TILE_LABEL_BASE, W - 2 * MARGIN, LINE_HEIGHT, bottom - 4);
+	}
+	else if (n > 0)
 	{
 		std::vector<int> widths(n, W / static_cast<int>(n));
 		int needed = 0;
@@ -735,7 +766,7 @@ std::string ScreenLayout::DrawMenu(const std::vector<std::string> &lines, int hi
 		m_canvas.setTextColor(fg);
 		m_canvas.setTextDatum(textdatum_t::baseline_left);
 		std::string label = (highlighted ? "> " : "") + lines[i];
-		m_canvas.drawString(Fit(label, W - 2 * MARGIN).c_str(), MARGIN, y + (rowH + TEXT_CAP) / 2);
+		DrawLabel(label, MARGIN, y + (rowH + TEXT_CAP) / 2, W - 2 * MARGIN); // subscript digits: the font lacks them
 		m_canvas.drawFastHLine(0, y + rowH - 1, W, BLACK);
 		y += rowH;
 	}

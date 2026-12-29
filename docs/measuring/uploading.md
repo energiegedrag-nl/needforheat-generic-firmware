@@ -22,19 +22,20 @@ The server's answer may contain the local time offset (`utc_offset_s`, `next_off
 
 ## When the device uploads
 
-**On mains power** (USB) the device uploads every round.
+**With power from outside** (USB, or a smart meter that charges the P1 reader) the device uploads every round. A device that measures more often than its data has to arrive can set an upload interval for this too, with `NFH_POWER_UPLOAD_INTERVAL_S` (default 0, every round): for example 900 uploads at each quarter of an hour. This needs the persistent buffer.
 
-**On battery** Wi-Fi costs most of the energy of a round, so the device keeps measuring every round but uploads at the clock times of its *upload interval*: by default every 3 hours, at 00:00, 03:00, 06:00, … local time (`NFH_BATTERY_UPLOAD_INTERVAL_S`). The interval must be a whole number of hours that divides a day (1, 2, 3, 4, 6, 8, 12 or 24 h), so that the upload moments are the same clock times every day; any other value means an upload every round. It must match the `upload_schedule` of the data source type on the server (`0 */3 * * *` for 3 hours), which the app uses to tell participants when the next upload is due.
+**On battery** Wi-Fi costs most of the energy of a round, so the device keeps measuring every round but uploads at the clock times of its *upload interval*: by default every 3 hours, at 00:00, 03:00, 06:00, … local time (`NFH_BATTERY_UPLOAD_INTERVAL_S`). The interval must be a whole number of hours that divides a day (1, 2, 3, 4, 6, 8, 12 or 24 h), so that the upload moments are the same clock times every day; any other value means an upload every round. (With power, whole minutes that divide an hour are possible as well.) The upload interval must be a multiple of the measurement interval. It must match the `upload_schedule` of the data source type on the server (`0 */3 * * *` for 3 hours), which the app uses to tell participants when the next upload is due.
 
 Besides those moments the device uploads at once:
 
 * after a start by hand (the power button, a reset, *Nu meten* in the menu);
 * when it runs a firmware version the server has not heard of yet (so `booted_fw` arrives quickly);
+* when its intervals changed and the server has not heard of it yet (see below);
 * when the persistent buffer is half full.
 
 **After a failed upload** (Wi-Fi up but the server unreachable, or an error from the server) the device tries again after 1, 2, 4, 8, … measurement rounds, but never later than the next regular upload moment. A Wi-Fi network that cannot be found is retried with growing pauses too. The device does not restart for either: it keeps measuring and sends everything once the connection is back. The CoreInk's screen shows the time of the last successful upload ("verstuurd 14:10", with the weekday when it was not today) or how many measurements are waiting.
 
-The device reports its measurement interval, upload interval and upload offset as `measurement_interval__s`, `upload_interval__s` and `upload_offset__s`; the [NeedForHeat app](https://github.com/energiegedrag-nl/needforheat-gearup-app) uses them to decide when a device is late. The offset (seconds after each clock time, to spread the uploads of many devices) is 0 for now.
+The device reports its measurement interval, upload interval and upload offset as `measurement_interval__s`, `upload_interval__s` and `upload_offset__s`; the [NeedForHeat app](https://github.com/energiegedrag-nl/needforheat-gearup-app) uses them to decide when a device is late. The upload interval is the one that applies at that moment, not the configured one: that for battery or that for power from outside. When the power comes or goes, the device reports the change at once. The offset (seconds after each clock time, to spread the uploads of many devices) is 0 for now.
 
 ## The persistent buffer
 

@@ -63,6 +63,15 @@ namespace UploadPolicy
 #endif
 	constexpr int64_t BATTERY_UPLOAD_INTERVAL_S = NFH_BATTERY_UPLOAD_INTERVAL_S;
 
+	/**
+	 * With power from outside (USB, or a device's own charger): 0 (default) uploads every round. A device that measures
+	 * more often than its data has to arrive sets an interval here, for example 900 for every quarter of an hour.
+	 */
+#ifndef NFH_POWER_UPLOAD_INTERVAL_S
+#define NFH_POWER_UPLOAD_INTERVAL_S 0
+#endif
+	constexpr int64_t POWER_UPLOAD_INTERVAL_S = NFH_POWER_UPLOAD_INTERVAL_S;
+
 	/** Longest upload interval (the last entry of the server's interval list). */
 	constexpr int64_t MAX_UPLOAD_INTERVAL_S = 24 * 60 * 60;
 
@@ -75,15 +84,18 @@ namespace UploadPolicy
 	constexpr int64_t UPLOAD_OFFSET_S = 0;
 
 	/**
-	 * The upload interval to use: whole hours that divide a day (1, 2, 3, 4, 6, 8, 12, 24 h), so the upload moments are
-	 * the same clock times every day, like the cron expression; else the measurement interval (upload every round).
-	 * Also never shorter than the measurement interval.
+	 * The upload interval to use: whole hours that divide a day (1, 2, 3, 4, 6, 8, 12, 24 h) or whole minutes that divide
+	 * an hour (such as 15 or 30 min), so the upload moments are the same clock times every day, like the cron expression;
+	 * else the measurement interval (upload every round). Also never shorter than the measurement interval, and a multiple
+	 * of it: an upload moment between two rounds would shift to the next round.
 	 */
 	inline int64_t EffectiveUploadInterval(int64_t wanted_s, int64_t measurementInterval_s)
 	{
 		if (wanted_s <= measurementInterval_s)
 			return measurementInterval_s;
-		if (wanted_s > MAX_UPLOAD_INTERVAL_S || wanted_s % 3600 != 0 || MAX_UPLOAD_INTERVAL_S % wanted_s != 0)
+		const bool hours = wanted_s % 3600 == 0 && MAX_UPLOAD_INTERVAL_S % wanted_s == 0;
+		const bool minutes = wanted_s % 60 == 0 && 3600 % wanted_s == 0;
+		if (wanted_s > MAX_UPLOAD_INTERVAL_S || !(hours || minutes) || wanted_s % measurementInterval_s != 0)
 			return measurementInterval_s;
 		return wanted_s;
 	}
@@ -140,19 +152,20 @@ namespace UploadPolicy
 	/**
 	 * Whether a round on battery uploads.
 	 * - After a failed upload: not before the retry time (1, 2, 4, 8 ... rounds, at most up to the next upload moment).
-	 *   This also holds when the buffer fills up: a full buffer gives no extra Wi-Fi tries.
+	 *   This also holds for an early upload: a full buffer gives no extra Wi-Fi tries.
 	 * - Always when the clock or the last upload is unknown (just flashed or provisioned), or when the clock went back.
-	 * - When the buffer is half full (long intervals with many properties).
+	 * - When something cannot wait for the schedule (early): the buffer is half full (long intervals with many
+	 *   properties), or the server does not know the current intervals yet.
 	 * - Else when there was no successful upload since the last upload moment.
 	 */
 	inline bool IsUploadDue(int64_t now, const State &state, bool clockSynced, int64_t utcOffset_s, int64_t interval_s,
-							bool bufferHalfFull)
+							bool early)
 	{
 		if (state.failures > 0 && clockSynced && now < state.nextRetry && state.nextRetry - now <= interval_s)
 			return false;
 		if (!clockSynced || state.lastUpload <= 0 || now < state.lastUpload)
 			return true;
-		if (bufferHalfFull)
+		if (early)
 			return true;
 		return state.lastUpload < SlotAtOrBefore(now, utcOffset_s, interval_s);
 	}

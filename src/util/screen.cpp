@@ -1,9 +1,12 @@
 #include <util/screen.hpp>
 
+#include <ctime>
 #include <string>
 #include <vector>
 
 #include <esp_log.h>
+
+#include <util/refresh_policy.hpp>
 
 /*
  * The panel, its refresh policy and the lock. The screens are drawn by ScreenLayout (util/screen_layout.hpp)
@@ -37,7 +40,7 @@ Screen::Screen() : m_canvas(&e_ink_display)
 	m_canvas.setPaletteColor(ScreenLayout::WHITE, 0xFFFFFFu);
 }
 
-void Screen::Push(const std::string &screenKey)
+void Screen::Push(const std::string &screenKey, bool overview)
 {
 	if (m_canvas.getBuffer() == nullptr)
 		return;
@@ -47,9 +50,16 @@ void Screen::Push(const std::string &screenKey)
 		e_ink_display.wakeup();
 		m_asleep = false;
 	}
-	// Same layout as on screen: a fast partial refresh, with a full one every FAST_REFRESH_LIMIT times against
-	// ghosting. Another layout: always a full refresh.
-	bool fast = !m_screenKey.empty() && screenKey == m_screenKey && m_fastRefreshes < FAST_REFRESH_LIMIT;
+	RefreshPolicy::Situation situation;
+	situation.calmPanel = e_ink_display.PanelType() == EpdPanelId::Panel::GDEY0154D67;
+	situation.firstImage = m_screenKey.empty();
+	situation.sameLayout = screenKey == m_screenKey;
+	situation.overview = overview;
+	situation.lasting = m_nextStays;
+	m_nextStays = false;
+	situation.fastRefreshes = m_fastRefreshes;
+	situation.minuteOfHour = static_cast<int>(time(nullptr) / 60 % 60);
+	const bool fast = RefreshPolicy::Fast(situation);
 	m_fastRefreshes = fast ? m_fastRefreshes + 1 : 0;
 	m_screenKey = screenKey;
 	e_ink_display.setEpdMode(fast ? epd_mode_t::epd_fastest : epd_mode_t::epd_quality);
@@ -75,11 +85,18 @@ void Screen::DisplayQR(const std::string &payload, int padding, const std::strin
 }
 
 void Screen::DisplayProvisioningQR(const std::string &payload, const std::string &deviceName,
-								   const std::string &displayName, const std::string &version, bool poweredOn)
+								   const std::string &displayName, const std::string &version)
 {
 	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	ScreenLayout layout(m_canvas);
-	Push(layout.DrawProvisioningQR(payload, deviceName, displayName, version, poweredOn));
+	Push(layout.DrawProvisioningQR(payload, deviceName, displayName, version));
+}
+
+void Screen::DisplaySwitchedOffQR(const std::string &url, const std::string &displayName, const std::string &version)
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+	ScreenLayout layout(m_canvas);
+	Push(layout.DrawSwitchedOffQR(url, displayName, version));
 }
 
 void Screen::DisplaySteps(const std::string &title, const std::string &titleRight, const std::vector<Step> &steps,
@@ -104,7 +121,7 @@ void Screen::DisplayStatus(const Status &status)
 	if (m_menuOpen && m_screenKey.rfind("menu", 0) == 0 && xTaskGetTickCount() - m_lastMenuTick < pdMS_TO_TICKS(MENU_IDLE_S * 1000))
 		return;
 	ScreenLayout layout(m_canvas);
-	Push(layout.DrawStatus(status));
+	Push(layout.DrawStatus(status), true);
 }
 
 void Screen::DrawMenu(std::vector<std::string> menuLines, int highlightedLine)
@@ -139,6 +156,12 @@ void Screen::DisplayInfoQR()
 	if (s_infoURL.empty())
 		return;
 	DisplayQR(s_infoURL, s_infoPadding, s_infoText);
+}
+
+void Screen::NextImageStays()
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+	m_nextStays = true;
 }
 
 void Screen::PrepareForPowerOff()
