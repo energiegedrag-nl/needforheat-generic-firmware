@@ -97,6 +97,9 @@ public:
 	 */
 	void PrepareForPowerOff();
 
+	/** The next image stays while the module is switched off: draw it with a full refresh. Call before drawing it. */
+	void NextImageStays();
+
 private:
 	static constexpr int MENU_IDLE_S = 120;
 
@@ -117,6 +120,7 @@ private:
 	LGFX_Sprite m_canvas;
 	bool m_asleep = false; // panel put to sleep by PrepareForPowerOff(); woken up by the next Push()
 	int m_fastRefreshes = 0;
+	bool m_nextStays = false; // set by NextImageStays(), cleared by the next Push()
 	TickType_t m_lastMenuTick = 0;
 	bool m_menuOpen = false; // set by DrawMenu(), cleared by CloseMenu()
 	std::string m_screenKey; // identifies the layout on screen, to choose between a full and a fast refresh

@@ -18,12 +18,15 @@ namespace RefreshPolicy
 		bool firstImage = false; // nothing drawn yet since the start: on battery every round is a start
 		bool sameLayout = false; // the layout that is on the screen, with other values
 		bool overview = false;	 // the overview with the measurements
+		bool lasting = false;	 // stays while the module is off, for days perhaps: a full refresh fades the least
 		int fastRefreshes = 0;	 // in a row, before this one
 		int minuteOfHour = 0;
 	};
 
 	constexpr bool Fast(const Situation &s)
 	{
+		if (s.lasting)
+			return false;
 		if (s.firstImage)
 			return s.calmPanel && s.overview && s.minuteOfHour >= FULL_REFRESH_MINUTES;
 		return (s.sameLayout || s.calmPanel) && s.fastRefreshes < FAST_LIMIT;

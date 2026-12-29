@@ -55,6 +55,8 @@ void Screen::Push(const std::string &screenKey, bool overview)
 	situation.firstImage = m_screenKey.empty();
 	situation.sameLayout = screenKey == m_screenKey;
 	situation.overview = overview;
+	situation.lasting = m_nextStays;
+	m_nextStays = false;
 	situation.fastRefreshes = m_fastRefreshes;
 	situation.minuteOfHour = static_cast<int>(time(nullptr) / 60 % 60);
 	const bool fast = RefreshPolicy::Fast(situation);
@@ -154,6 +156,12 @@ void Screen::DisplayInfoQR()
 	if (s_infoURL.empty())
 		return;
 	DisplayQR(s_infoURL, s_infoPadding, s_infoText);
+}
+
+void Screen::NextImageStays()
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
+	m_nextStays = true;
 }
 
 void Screen::PrepareForPowerOff()
