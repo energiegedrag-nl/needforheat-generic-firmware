@@ -4,6 +4,9 @@
 #include <esp_system.h>
 #include <esp_ota_ops.h>
 #include <esp_netif.h>
+#include <esp_netif_net_stack.h>
+#include <lwip/netif.h>
+#include <lwip/pbuf.h>
 #include <esp_event.h>
 #include <esp_wifi.h>
 #include <network_provisioning/manager.h>
@@ -32,6 +35,7 @@
 #include <util/nvs.hpp>
 #include <util/format.hpp>
 #include <util/delay.hpp>
+#include <util/dont_fragment.hpp>
 #include <util/buttons.hpp>
 #include <util/buzzer.hpp>
 #include <util/screen.hpp>
@@ -413,6 +417,25 @@ namespace GenericESP32Firmware
         }
 #endif // M5STACK_COREINK
 
+        netif_output_fn s_wifiOutput = nullptr;
+
+        err_t OutputDontFragment(netif *interface, pbuf *packet, const ip4_addr_t *to)
+        {
+            DontFragment::SetFlag(static_cast<uint8_t *>(packet->payload), packet->len);
+            return s_wifiOutput(interface, packet, to);
+        }
+
+        /** Sets "don't fragment" on what goes out over Wi-Fi (util/dont_fragment.hpp). lwIP has no setting for it. */
+        void SetDontFragment(esp_netif_t *wifi)
+        {
+            // At each new address: a reconnection sets up the interface again.
+            auto interface = static_cast<netif *>(esp_netif_get_netif_impl(wifi));
+            if (interface == nullptr || interface->output == OutputDontFragment)
+                return;
+            s_wifiOutput = interface->output;
+            interface->output = OutputDontFragment;
+        }
+
         /**
          * Event handler for WiFi and provisioning events.
          */
@@ -469,6 +492,7 @@ namespace GenericESP32Firmware
                 case IP_EVENT_STA_GOT_IP:
                     ESP_LOGD(TAG, "Connected with IP Address:" IPSTR,
                              IP2STR(&((ip_event_got_ip_t *)eventData)->ip_info.ip));
+                    SetDontFragment(((ip_event_got_ip_t *)eventData)->esp_netif); // before the first request
                     xEventGroupSetBits(s_wifiEventGroup, WIFI_CONNECTED_EVENT);
                     s_wifiConnectRetries = 0;
                     if (s_wifiStarted)
