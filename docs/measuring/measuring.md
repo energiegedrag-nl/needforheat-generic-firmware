@@ -10,7 +10,7 @@ A measurement device measures one or more *properties*. The library lets your fi
 
 ## Properties and formatting
 
-A property name has the form `name__unit`, for example `co2__ppm`, `temp_in__degC` or `battery_voltage__V`: the part after the double underscore is the unit (see [physiquant__unit](https://github.com/energietransitie/physiquant__unit) for the conventions; `__0` is a dimensionless fraction, `__p` a count of persons, `__s` seconds). A property without a unit, such as `heartbeat` or `booted_fw`, has no double underscore.
+A property name has the form `name__unit`, for example `co2__ppm`, `temp_in__degC` or `battery_voltage__V`: the part after the double underscore is the unit (see [physiquant__unit](https://github.com/henriterhofte/physiquant__unit) for the conventions; `__0` is a dimensionless fraction, `__p` a count of persons, `__s` seconds). A property without a unit, such as `heartbeat` or `booted_fw`, has no double underscore.
 
 The server stores a property the first time a device uploads it; there is nothing to register beforehand. What participants see as its name in the app comes from the server's property labels.
 
