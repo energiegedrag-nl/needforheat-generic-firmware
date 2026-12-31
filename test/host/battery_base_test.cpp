@@ -157,6 +157,34 @@ int main()
 		Check(Near(Left_mAh(b), 0), "settled rest below the start threshold: nothing left");
 	}
 
+	// Cells: a nearly empty LADDA set recovers fast after a charge (device 12, 30-12-2026, readings every 10 minutes).
+	{
+		CellsState s;
+		const int64_t t0 = 1796000000;
+		bool newSet = false;
+		OnRest(s, 3.847, t0);
+		s.used_mAh = 143;
+		CountCharge(s, 0.0503, t0 + 600);
+		CountCharge(s, 0.0482, t0 + 1200);
+		OnRest(s, 3.330, t0 + 1800, CellsModel(), &newSet);
+		CountCharge(s, 0.0007, t0 + 1800);
+		const double used = s.used_mAh;
+		const double rest[] = {3.484, 3.531, 3.549, 3.560, 3.568, 3.573, 3.578, 3.582};
+		bool any = newSet;
+		for (int i = 0; i < 8; i++)
+		{
+			OnRest(s, rest[i], t0 + 2400 + i * 600, CellsModel(), &newSet);
+			any = any || newSet;
+		}
+		Check(!any && used > 143 && Near(s.used_mAh, used), "fast recovery after a charge: same set, count kept");
+
+		CellsState soon = s;
+		soon.lastRest_V = 3.330;
+		Check(OnRest(soon, 4.20, t0 + 2400, CellsModel(), &newSet) && newSet && Near(soon.used_mAh, 0),
+			  "charged cells put in within the hour after a charge: a new set");
+		Check(OnRest(s, 3.80, t0 + 86400, CellsModel(), &newSet) && newSet, "settled: a jump of 0.15 V is a new set");
+	}
+
 	// Cells: the sag under a charge and the recovery after it (device 8, BatteryBASE with LADDA, 7 to 11-12-2026).
 	{
 		CellsState s;

@@ -25,6 +25,8 @@
 //    the cells are empty: a reading under load or just after a charge does not empty the estimate;
 //  * a new set is a JUMP of newSetRise_V above the previous resting reading (lastRest_V, kept in restDrop_V steps),
 //    not a rise above the lowest: the slow recovery after a charge (+0.147 V on 11-12-2026) is not a new set;
+//  * until the voltage has settled after a charge, the jump must be larger (newSetRiseUnsettled_V): nearly empty cells
+//    recover fast (+0.154 V in the second 10 minutes on 30-12-2026, taken for a new set: 318 h left instead of 239);
 //  * a reading below absentBelow_V means the holder is empty: it is no resting voltage. The same cells put back are then
 //    not a new set (22-12-2026: an empty set put back counted as full, 508 h left instead of 16).
 // What a set gives is learned: a set that gave more than its kind's capacity raises that capacity for the next set
@@ -55,6 +57,7 @@ namespace BatteryBase
 		// (4.389 V measured on 4-12-2026). A used alkaline set below this counts as NiMH: the smaller, careful estimate.
 		double alkalineAbove_V = 4.50;
 		double newSetRise_V = 0.15;	   // a resting voltage this much above the previous one: other cells were put in
+		double newSetRiseUnsettled_V = 0.40; // the same while the cells still recover from a charge (settle_s)
 		double absentBelow_V = 1.0;	   // no cells in the holder (0.010 V measured without them)
 		double restDrop_V = 0.02;	   // keep the resting voltages in steps of this (spares NVS writes)
 		// Counted charge (CountCharge) of a full set. NiMH: measured, 3 x 750 mAh LADDA gave 613 mAh in 7 full charges
@@ -154,7 +157,8 @@ namespace BatteryBase
 
 	/**
 	 * A resting voltage of the cells at time now (UTC s; at boot, before a charge starts; not while one runs). Starts a
-	 * new set when none was seen or the voltage jumped newSetRise_V above the previous resting reading (*newSet true;
+	 * new set when none was seen or the voltage jumped newSetRise_V above the previous resting reading, or
+	 * newSetRiseUnsettled_V while the cells still recover from a charge (*newSet true;
 	 * the old set's count teaches its kind's capacity). Lowers the lowest resting voltage only when Settled. Returns
 	 * true when the state changed (to store).
 	 */
@@ -164,7 +168,8 @@ namespace BatteryBase
 			*newSet = false;
 		if (rest_V < m.absentBelow_V)
 			return false; // no reading, or no cells in the holder
-		if (s.lowestRest_V < 0 || (s.lastRest_V > 0 && rest_V >= s.lastRest_V + m.newSetRise_V))
+		const double rise_V = Settled(s, now, m) ? m.newSetRise_V : m.newSetRiseUnsettled_V;
+		if (s.lowestRest_V < 0 || (s.lastRest_V > 0 && rest_V >= s.lastRest_V + rise_V))
 		{
 			if (s.lowestRest_V >= 0)
 				LearnCapacity(s, m);
