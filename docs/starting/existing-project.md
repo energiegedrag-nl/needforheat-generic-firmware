@@ -102,3 +102,9 @@ extern "C" void app_main(void)
     Scheduler::Start();
 }
 ```
+
+## CoreInk: a short press on the power button
+
+On battery the CoreInk's power button powers the module only while it is pressed, until the firmware takes over. Without a hook in the bootloader that takes until the whole firmware has been loaded and checked, so a short press does nothing. The hook is `bootloader_hooks/coreink_power_hold.c` in this library. ESP-IDF builds the bootloader per project: copy the folder `test/generic-test/bootloader_components/` to the root of your project; it only refers to the code in the library.
+
+An update over the air does not replace the bootloader: devices in use need one flash over USB.
