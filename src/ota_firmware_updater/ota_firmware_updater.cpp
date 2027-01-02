@@ -1,5 +1,6 @@
 #include <ota_firmware_updater.hpp>
 
+#include <atomic>
 #include <vector>
 #include <map>
 #include <iterator>
@@ -19,6 +20,7 @@
 #include <secure_upload.hpp>
 #include <scheduler.hpp>
 #ifdef M5STACK_COREINK
+#include <device_menu.hpp>
 #include <specific_m5coreink/battery_voltage.hpp>
 #endif // M5STACK_COREINK
 #include <measurements.hpp>
@@ -66,6 +68,29 @@ namespace OTAFirmwareUpdater
 
         auto secureUploadQueue = SecureUpload::Queue::GetInstance();
 
+        std::atomic<bool> s_requested{false}; // RequestCheck(): "Nu meten" in the device menu
+        bool s_tell = false;                  // this check was asked for: say on the screen what came of it
+        bool s_mayInstall = true;             // false: battery too low for a download
+
+        /**
+         * Tell whoever chose "Nu meten" what came of the check; nothing for the checks the device does by itself, and
+         * nothing over a menu that is open again. `stay`: leave it on the screen (the download runs meanwhile).
+         */
+        void Tell(const std::vector<std::string> &paragraphs, bool stay = false)
+        {
+#ifdef M5STACK_COREINK
+            if (!s_tell || DeviceMenu::IsOpen())
+                return;
+            GenericESP32Firmware::DisplayMessage("Firmware", paragraphs, "");
+            if (stay)
+                return;
+            vTaskDelay(Delay::Seconds(5));
+            if (!DeviceMenu::IsOpen())
+                GenericESP32Firmware::RefreshStatus();
+#endif // M5STACK_COREINK
+        }
+
+        /** Found a newer version (true, its name), none (false, the latest name), or the check failed (false, ""). */
         update_available_t FindUpdates()
         {
             ESP_LOGI(TAG, "Checking for available updates.");
@@ -76,6 +101,8 @@ namespace OTAFirmwareUpdater
             if (updateCheckURL.empty() || !currentVersion.IsValid())
             {
                 ESP_LOGI(TAG, "No updates for this build.");
+                Tell({"Dit is een testversie. Die werkt zichzelf niet bij."});
+                s_tell = false; // told
                 return std::make_pair(false, "");
             }
             const std::string url = updateCheckURL + (currentVersion.IsPreRelease() ? LATEST_WITH_PRERELEASES : LATEST_RELEASE);
@@ -145,7 +172,10 @@ namespace OTAFirmwareUpdater
             otaConfig.http_config = &config;
             err = esp_https_ota(&otaConfig);
             if (Error::CheckAppendName(err, TAG, "An error occured while performing HTTP OTA-update"))
+            {
+                Tell({"Het bijwerken is niet gelukt.", "De module werkt verder met de versie die hij had."});
                 return;
+            }
 
             ESP_LOGI(TAG, "OTA firmware update was successful. New firmware will be booted after reboot.");
 
@@ -198,22 +228,31 @@ namespace OTAFirmwareUpdater
         }
     } // namespace
 
+    void RequestCheck()
+    {
+        s_requested = true;
+    }
+
     void CheckIfDue()
     {
         // On battery Wi-Fi is only on in upload rounds, so this never switches it on for an update.
         wifi_ap_record_t router = {};
         const bool onBattery = !GenericESP32Firmware::HasExternalPower();
-        if (updateCheckURL.empty() || (onBattery && !BatteryAllowsUpdate()) || esp_wifi_sta_get_ap_info(&router) != ESP_OK)
+        // Asked for ("Nu meten"): whatever the time of the last check, and with a low battery only look, not install.
+        const bool requested = s_requested.exchange(false);
+        s_mayInstall = !onBattery || BatteryAllowsUpdate();
+        if (updateCheckURL.empty() || (!s_mayInstall && !requested) || esp_wifi_sta_get_ap_info(&router) != ESP_OK)
             return;
         const int64_t now = time(nullptr);
         std::string stored;
         NVS::Get("nfh_storage", "ota_checked", stored);
         const int64_t last = std::strtoll(stored.c_str(), nullptr, 10);
-        if (now >= last && now - last < (onBattery ? CHECK_INTERVAL_BATTERY_S : CHECK_INTERVAL_S))
+        if (!requested && now >= last && now - last < (onBattery ? CHECK_INTERVAL_BATTERY_S : CHECK_INTERVAL_S))
             return;
         // Before the check: a firmware that fails and rolls back must not try again at every start.
         if (NVS::Set("nfh_storage", "ota_checked", std::to_string(now)) != ESP_OK)
             return;
+        s_tell = requested;
         Start(); // TLS needs a larger stack than the upload task has
         xSemaphoreTake(s_checked, portMAX_DELAY); // the round has a time limit (Scheduler)
     }
@@ -227,6 +266,16 @@ namespace OTAFirmwareUpdater
         if (!updateFound)
         {
             ESP_LOGD(TAG, "No new update was found.");
+            if (version.empty())
+                Tell({"Zoeken naar nieuwe firmware is niet gelukt.", "Probeer het later nog eens met Nu meten."});
+            else
+                Tell({"De module heeft de nieuwste versie:", esp_app_get_description()->version});
+            return;
+        }
+
+        if (!s_mayInstall)
+        {
+            Tell({"Er is een nieuwe versie: " + version, "De batterij is te leeg om bij te werken. Sluit USB aan en kies nog eens Nu meten."});
             return;
         }
 
@@ -242,7 +291,7 @@ namespace OTAFirmwareUpdater
                 // This version was found before.
                 int installCount = 12;
                 NVS::GetOrInit("nfh_storage", "install_count", installCount);
-                if (installCount >= MAX_INSTALL_TRIES)
+                if (installCount >= MAX_INSTALL_TRIES && !s_tell) // somebody who asks for it gets another try
                 {
                     ESP_LOGE(TAG, "Installation of firmware update %s was already tried %d times. Skipping install.", version.c_str(), installCount);
                     return;
@@ -270,6 +319,8 @@ namespace OTAFirmwareUpdater
         ESP_LOGI(TAG, "Newer firmware version was found: %s", version.c_str());
 
         LogFirmwareToBackend("new_fw", version);
+
+        Tell({"Nieuwe versie: " + version, "De module haalt hem op en start daarna vanzelf opnieuw. Dat duurt enkele minuten. Zet hem niet uit."}, true);
 
         // Insert version number into the URL.
         auto downloadURL = Format::String(updateDownloadURL, version.c_str());

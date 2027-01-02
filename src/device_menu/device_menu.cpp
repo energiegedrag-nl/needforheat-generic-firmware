@@ -11,6 +11,9 @@
 #include <freertos/task.h>
 
 #include <generic_esp_32.hpp>
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+#include <ota_firmware_updater.hpp>
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
 #include <scheduler.hpp>
 #include <util/buttons.hpp>
 #include <util/buzzer.hpp>
@@ -196,6 +199,9 @@ namespace DeviceMenu
             Display().CloseMenu();
             Display().DisplayMessage("Nu meten", {"De module meet en verstuurt nu.", "Zo meteen verschijnt het overzicht."}, "");
             GenericESP32Firmware::RequestWifiAttempt();
+#ifdef CONFIG_NFH_OTA_FIRMWARE_UPDATE
+            OTAFirmwareUpdater::RequestCheck(); // at the end of the round, after the upload
+#endif // CONFIG_NFH_OTA_FIRMWARE_UPDATE
             Scheduler::RequestRunNow();
             vTaskDelay(Delay::Seconds(3));
             s_state = State::Idle;

@@ -35,6 +35,12 @@ namespace OTAFirmwareUpdater
     void CheckIfDue();
 
     /**
+     * The next CheckIfDue() checks whatever the time of the last check, and shows on the screen what came of it ("Nu
+     * meten" in the device menu): so a helpdesk can have a device updated while somebody is standing beside it.
+     */
+    void RequestCheck();
+
+    /**
      * Check for new firmware versions and install if found.
      */
     void Check();
