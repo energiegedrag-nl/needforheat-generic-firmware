@@ -51,6 +51,23 @@ namespace BatteryBase
 		Alkaline = 2, // 1.5 V primary cells
 	};
 
+	/**
+	 * The value uploaded as bbase_cells_type__cat (physiquant__unit: a category is a label, not a code). The texts per
+	 * language stand in docs/manuals/charts.json of the device's repository. Keep a label the same once it is in use.
+	 */
+	inline const char *Label(Chemistry chemistry)
+	{
+		switch (chemistry)
+		{
+		case Chemistry::NiMH:
+			return "NiMH";
+		case Chemistry::Alkaline:
+			return "alkaline";
+		default:
+			return "unknown";
+		}
+	}
+
 	struct CellsModel
 	{
 		// Three fresh alkaline cells rest at 4.6 to 4.8 V; three NiMH cells just off the charger at most about 4.4 V
