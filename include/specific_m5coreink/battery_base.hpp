@@ -57,7 +57,7 @@ namespace M5CoreInkSpecific
 
         /**
          * Measure again, count the charge delivered since the previous round, and add bbase_cells__V, bbase_charge__A,
-         * bbase_starts, bbase_used__mAh, bbase_cells_type (1 NiMH, 2 alkaline) and, in a round whose FORCE gave no
+         * bbase_starts, bbase_used__mAh, bbase_cells_type__cat (NiMH, alkaline) and, in a round whose FORCE gave no
          * current, bbase_force_failed to the upload queue (only with a BatteryBASE). A charge that ran earlier in this boot
          * and stopped marks the cells empty, unless on externalPower.
          */

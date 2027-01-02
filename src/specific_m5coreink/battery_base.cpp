@@ -49,7 +49,7 @@ namespace M5CoreInkSpecific
             constexpr const char *CHARGE_PROPERTY = "bbase_charge__A";
             constexpr const char *STARTS_PROPERTY = "bbase_starts";
             constexpr const char *USED_PROPERTY = "bbase_used__mAh";
-            constexpr const char *TYPE_PROPERTY = "bbase_cells_type";
+            constexpr const char *TYPE_PROPERTY = "bbase_cells_type__cat";
             constexpr const char *FORCE_FAILED_PROPERTY = "bbase_force_failed";
             // The charge current read at boot, before the sensors, the screen and Wi-Fi: with the round's current
             // (CHARGE_PROPERTY, read later) it shows how much of an awake reading is the CoreInk's own load. A charge
@@ -215,7 +215,7 @@ namespace M5CoreInkSpecific
                     SaveCellsLocked();
                     if (newSet)
                         ESP_LOGI(TAG, "New cells: %s, %.3f V at rest, %.0f mAh expected.",
-                                 s_cells.chemistry == BatteryBase::Chemistry::Alkaline ? "alkaline" : "NiMH", s_status.cells_V,
+                                 BatteryBase::Label(s_cells.chemistry), s_status.cells_V,
                                  BatteryBase::Capacity_mAh(s_cells));
                 }
             }
@@ -348,7 +348,7 @@ namespace M5CoreInkSpecific
             Measurements::Measurement::AddFormatter(CHARGE_PROPERTY, "%.4f");
             Measurements::Measurement::AddFormatter(STARTS_PROPERTY, "%d");
             Measurements::Measurement::AddFormatter(USED_PROPERTY, "%.1f");
-            Measurements::Measurement::AddFormatter(TYPE_PROPERTY, "%d");
+            Measurements::Measurement::AddFormatter(TYPE_PROPERTY, "%s");
             Measurements::Measurement::AddFormatter(FORCE_FAILED_PROPERTY, "%d");
             if (status.cells_V >= 0)
             {
@@ -372,7 +372,7 @@ namespace M5CoreInkSpecific
             {
                 Measurements::Measurement used(USED_PROPERTY, static_cast<float>(status.used_mAh));
                 secureUploadQueue.AddMeasurement(used);
-                Measurements::Measurement type(TYPE_PROPERTY, static_cast<int>(status.chemistry));
+                Measurements::Measurement type(TYPE_PROPERTY, BatteryBase::Label(status.chemistry));
                 secureUploadQueue.AddMeasurement(type);
             }
             if (status.forceFailed)

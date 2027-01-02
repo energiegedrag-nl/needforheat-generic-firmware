@@ -32,7 +32,7 @@ Besides the measurements of the device firmware, the library uploads:
 | `battery_soc__0` | [-] | `%.2f` | 10 min | CoreInk: state of charge, 0–1, from the voltage |
 | `battery_remaining__h` | h | `%.1f` | 10 min | CoreInk on battery: estimated hours left |
 | `bbase_cells__V`, `bbase_charge__A`, `bbase_starts` | V, A, [-] | | 10 min | CoreInk with an M5Stack BatteryBASE: cell voltage, charge current, starts |
-| `bbase_used__mAh`, `bbase_cells_type`, `bbase_force_failed` | mAh, [-], [-] | | 10 min | CoreInk with a BatteryBASE: charge counted from the cells now in, kind of cells (1 NiMH, 2 alkaline), a charge start without current (only when it happens) |
+| `bbase_used__mAh`, `bbase_cells_type__cat`, `bbase_force_failed` | mAh, [-], [-] | | 10 min | CoreInk with a BatteryBASE: charge counted from the cells now in, kind of cells (`NiMH` or `alkaline`; until v5.0.0-rc.18 `bbase_cells_type`: 1 or 2), a charge start without current (only when it happens) |
 | `bbase_charge_boot__A` | A | | 10 min | CoreInk with a BatteryBASE, only while it charges: the charge current read at boot, before sensors, screen and Wi-Fi (diagnostic: how much of `bbase_charge__A` is the CoreInk's own load) |
 | `occupancy__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones that answered |
 | `onboarded__p` | [-] | `%d` | 10 min | with presence detection: registered smartphones |
