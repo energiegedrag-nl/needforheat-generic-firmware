@@ -1,6 +1,6 @@
 # Plan: upgrade from ESP-IDF 4.2 to ESP-IDF 5.5
 
-Status: plan (29-11-2026). Tracked in [TODO.md](../TODO.md#idf).
+Status: done for this library, the living room module and the P1 reader (December 2026); kept as background. What is left: [TODO.md](../TODO.md#idf6).
 
 ## Why
 
