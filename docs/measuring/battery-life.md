@@ -5,9 +5,9 @@ every few hours instead of after every measurement round. Worked out for the two
 module** (LRM: SCD41 CO₂ sensor and Bluetooth presence detection) and the **P1 reader** (CoreInk with a P1-BASE on a
 DSMR 2/3 meter, whose P1 port gives no power), each on the CoreInk's own LiPo and with a BatteryBASE.
 
-> Status: **calculation, not yet tested.** Uploading less often than every round is not implemented yet; see
-> [TODO.md](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md#batch). The numbers
-> below are estimates from measurements of 2022; check them with a power profiler on the current firmware.
+> Status: **calculation from measurements of 2022, with [measurements of December 2026](#measured-in-december-2026)** for
+> the living room module. Uploading every 3 hours on battery is standard since firmware v5. The P1 reader and alkaline
+> cells are still being tested ([TODO.md](https://github.com/energiegedrag-nl/needforheat-generic-firmware/blob/main/TODO.md#batch)).
 
 ## 1. Measured basis
 
@@ -117,7 +117,7 @@ RAM). Uploading on purpose only every few hours builds on that:
   server; designed in [needforheat-server-api TODO #interval](https://github.com/energiegedrag-nl/needforheat-server-api/blob/main/TODO.md#interval).
   Until the server sends it, a build flag per device type is enough for a field test.
 * **Buffer size**: at least two upload intervals (a missed upload must not lose data): 24 hours for a 12-hour upload
-  interval, which the LRM's 128 KiB holds. The P1 reader has no `nfhbuf` partition yet (TODO #buffer, d).
+  interval, which the LRM's 128 KiB holds. The P1 reader has the same partition.
 * **Flash wear (load levelling)**:
   * *Measurement log.* `FlashLog` is a ring of sectors, so its wear is levelled by design: each measurement is written
     once and later marked consumed by clearing one bit, without an erase; a sector is erased only when the ring comes
